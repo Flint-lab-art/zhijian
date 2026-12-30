@@ -1,6 +1,5 @@
 export type Note = {
   id: string
-  title: string
   body: string
   tags: string[]
   updatedAt: string
@@ -76,7 +75,8 @@ function displayTime(value: string) {
 }
 
 function toNote(record: NoteRecord): Note {
-  return { id: String(record.id), title: record.title, body: record.body, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
+  const body = [record.title, record.body].filter(Boolean).join('\n\n')
+  return { id: String(record.id), body, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
 }
 
 function toChapter(record: ChapterRecord): Chapter {
@@ -90,8 +90,8 @@ function toBook(record: BookRecord): Book {
   }
 }
 
-function notePayload(note: Pick<Note, 'title' | 'body' | 'tags'>) {
-  return JSON.stringify({ title: note.title, body: note.body, tags: note.tags })
+function notePayload(note: Pick<Note, 'body' | 'tags'>) {
+  return JSON.stringify({ body: note.body, tags: note.tags })
 }
 
 function bookPayload(book: Pick<Book, 'title' | 'description' | 'cover' | 'tags'>) {
@@ -110,11 +110,14 @@ export const api = {
     ])
     return { notes: notes.map(toNote), books: books.map(toBook) }
   },
-  async createNote(note: Pick<Note, 'title' | 'body' | 'tags'>) {
+  async createNote(note: Pick<Note, 'body' | 'tags'>) {
     return toNote(await request<NoteRecord>('/notes', { method: 'POST', body: notePayload(note) }))
   },
   async updateNote(note: Note) {
     return toNote(await request<NoteRecord>(`/notes/${encodeURIComponent(note.id)}`, { method: 'PUT', body: notePayload(note) }))
+  },
+  deleteNote(id: string) {
+    return request<void>(`/notes/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
   async createBook(book: Pick<Book, 'title' | 'description' | 'cover' | 'tags'>) {
     return toBook(await request<BookRecord>('/books', { method: 'POST', body: bookPayload(book) }))
