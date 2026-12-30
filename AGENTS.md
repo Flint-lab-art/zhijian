@@ -1,6 +1,6 @@
 # Project Rules
 
-1. Any `feat` or `fix` change must be developed on a new branch. Keep the change on that branch until the user has tested it and confirmed it passes. Only then merge it into `dev`.
+1. Make all feature and fix changes directly on the `dev` branch. Do not create new branches for project changes.
 2. The frontend stack is fixed: React, Vite, TypeScript, Tailwind CSS, shadcn/ui, and TipTap. Pin dependency versions exactly and commit the pnpm lockfile. Ask the user before upgrading any dependency or adding a dependency.
 3. Do not add a Markdown editor or Markdown preview. Rich text is edited and rendered as HTML.
 4. The backend must sanitize all rich-text HTML with `bluemonday`, using an explicit allowlist policy before storing or returning it.
