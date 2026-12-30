@@ -7,11 +7,25 @@
 .book-actions { display: flex; align-items: center; gap: 7px; }
 .note-delete-button { color: var(--destructive) !important; }
 .note-delete-button:hover { background: color-mix(in srgb, var(--destructive), transparent 90%) !important; }
+.app-dialog-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(13, 24, 20, .48); backdrop-filter: blur(3px); }
+.app-dialog-popup { position: fixed; z-index: 91; top: 50%; left: 50%; width: min(100% - 32px, 420px); padding: 22px; transform: translate(-50%, -50%); border: 1px solid var(--border); border-radius: 8px; outline: 0; background: var(--surface); color: var(--foreground); box-shadow: 0 24px 80px rgba(5, 18, 12, .24); }
+.app-dialog-popup form { display: flex; flex-direction: column; }
+.app-dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+.app-dialog-icon { display: grid; width: 38px; height: 38px; place-items: center; border: 1px solid #cfe4d7; border-radius: 8px; background: #edf7f0; color: #438366; }
+.dark .app-dialog-icon { border-color: #315341; background: #1c3829; color: #9dd2b2; }
+.app-dialog-icon.destructive { border-color: #f1d1cb; background: #fff1ee; color: #b84b3c; }
+.dark .app-dialog-icon.destructive { border-color: #663a35; background: #3b2422; color: #ffaaa0; }
+.app-dialog-title { margin: 0; color: var(--foreground); font-size: 17px; font-weight: 650; }
+.app-dialog-description { margin: 7px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.55; }
+.app-dialog-field { margin-top: 17px; }
+.app-dialog-field .field-label { margin-top: 0; }
+.app-dialog-field .inline-error { margin: 6px 0 0; }
+.app-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 23px; }
 .note-content-preview { display: -webkit-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .timeline-row-note .timeline-copy > strong { display: -webkit-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .memo-body > .note-content-preview { color: var(--foreground); font-size: 12px; line-height: 1.55; }
 .search-result-copy > .note-content-preview { color: var(--foreground); font-size: 11px; font-weight: 600; line-height: 1.5; }
-@media (max-width: 700px) { .api-error-banner { margin-right: 12px; margin-left: 12px; }.book-actions { gap: 5px; }.book-actions button { height: 30px !important; padding: 0 8px !important; font-size: 9px !important; } }
+@media (max-width: 700px) { .api-error-banner { margin-right: 12px; margin-left: 12px; }.book-actions { gap: 5px; }.book-actions button { height: 30px !important; padding: 0 8px !important; font-size: 9px !important; }.app-dialog-popup { padding: 19px; } }
 #root { min-height: 100vh; }
 .app-shell { display: flex; width: 100%; height: 100dvh; min-height: 0; overflow: hidden; background: var(--background); color: var(--foreground); }
 .sidebar { position: sticky; top: 0; width: 252px; height: 100dvh; flex: 0 0 252px; display: flex; flex-direction: column; min-height: 0; background: var(--sidebar); border-right: 1px solid var(--border); transition: transform .2s ease; z-index: 20; }
