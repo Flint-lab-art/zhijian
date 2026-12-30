@@ -77,6 +77,10 @@ func (s *Server) createNote(c *gin.Context) {
 		badRequest(c, "title must be at most 300 characters")
 		return
 	}
+	if strings.TrimSpace(input.Body) == "" {
+		badRequest(c, "note body is required")
+		return
+	}
 	note := model.Note{Title: strings.TrimSpace(input.Title), Body: input.Body, Tags: cleanTags(input.Tags)}
 	if err := s.db.Create(&note).Error; err != nil {
 		fail(c, err)
@@ -115,6 +119,10 @@ func (s *Server) updateNote(c *gin.Context) {
 	note.Title, note.Body, note.Tags = strings.TrimSpace(input.Title), input.Body, cleanTags(input.Tags)
 	if len(note.Title) > 300 {
 		badRequest(c, "title must be at most 300 characters")
+		return
+	}
+	if strings.TrimSpace(note.Body) == "" {
+		badRequest(c, "note body is required")
 		return
 	}
 	if err := s.db.Save(&note).Error; err != nil {
@@ -434,6 +442,10 @@ func (s *Server) importData(c *gin.Context) {
 	for _, note := range payload.Notes {
 		if len(note.Title) > 300 {
 			badRequest(c, "note title is too long")
+			return
+		}
+		if strings.TrimSpace(note.Title) == "" && strings.TrimSpace(note.Body) == "" {
+			badRequest(c, "imported note body is required")
 			return
 		}
 	}

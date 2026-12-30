@@ -53,6 +53,9 @@ func TestHealthAndNoteLifecycle(t *testing.T) {
 	if note.Title != "Ideas" || note.Body != "plain <script>text</script>" || len(note.Tags) != 1 || note.Tags[0] != "go" {
 		t.Fatalf("unexpected note: %+v", note)
 	}
+	if got := request(t, h, http.MethodPost, "/api/notes", `{"body":"   ","tags":[]}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("blank note created: %d %s", got.Code, got.Body)
+	}
 	if got := request(t, h, http.MethodGet, "/api/notes/"+itoa(note.ID), ""); got.Code != http.StatusOK {
 		t.Fatalf("get note: %d %s", got.Code, got.Body)
 	}
@@ -62,6 +65,12 @@ func TestHealthAndNoteLifecycle(t *testing.T) {
 	updated := request(t, h, http.MethodPut, "/api/notes/"+itoa(note.ID), `{"title":"Updated","body":"new","tags":[]}`)
 	if updated.Code != http.StatusOK || !strings.Contains(updated.Body.String(), "Updated") {
 		t.Fatalf("update note: %d %s", updated.Code, updated.Body)
+	}
+	if got := request(t, h, http.MethodPut, "/api/notes/"+itoa(note.ID), `{"body":"  ","tags":[]}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("blank note update accepted: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodGet, "/api/notes/"+itoa(note.ID), ""); !strings.Contains(got.Body.String(), `"body":"new"`) {
+		t.Fatalf("blank update changed saved note: %s", got.Body)
 	}
 	if got := request(t, h, http.MethodDelete, "/api/notes/"+itoa(note.ID), ""); got.Code != http.StatusNoContent {
 		t.Fatalf("delete note: %d", got.Code)
@@ -145,6 +154,9 @@ func TestImportExportAndTransactionalValidation(t *testing.T) {
 	}
 	if got := request(t, h, http.MethodPost, "/api/import", `{"notes":[],"books":[{"title":""}]}`); got.Code != http.StatusBadRequest {
 		t.Fatalf("invalid import: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodPost, "/api/import", `{"notes":[{"body":"  "}],"books":[]}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("blank note import accepted: %d %s", got.Code, got.Body)
 	}
 	if got := request(t, h, http.MethodGet, "/api/notes", ""); !strings.Contains(got.Body.String(), `"title":"Note"`) {
 		t.Fatalf("invalid import should preserve previous state: %s", got.Body)

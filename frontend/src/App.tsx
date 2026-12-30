@@ -51,6 +51,7 @@ function routeFromPath(pathname: string) {
 function App() {
   const [signedIn, setSignedIn] = useState(false)
   const [notes, setNotes] = useState<Note[]>([])
+  const [noteDraft, setNoteDraft] = useState<Note | null>(null)
   const [books, setBooks] = useState<Book[]>([])
   const [workspaceStatus, setWorkspaceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [workspaceError, setWorkspaceError] = useState('')
@@ -72,7 +73,7 @@ function App() {
   const routerNavigate = useNavigate()
   const route = routeFromPath(location.pathname)
   const page = route.page
-  const note = notes.find((item) => item.id === route.noteId)
+  const note = route.noteId === 'new' ? noteDraft : notes.find((item) => item.id === route.noteId)
   const book = books.find((item) => item.id === route.bookId)
   const chapter = book?.chapters.find((item) => item.id === route.chapterId)
   const titles: Partial<Record<Page, string>> = { timeline: '时间线', notes: '我的笔记', books: '知识书架', search: '搜索', tags: '标签', settings: '设置与迁移' }
@@ -138,15 +139,10 @@ function App() {
   const openNote = (item: Note) => navigate('/notes/' + encodeURIComponent(item.id))
   const openBook = (item: Book) => navigate('/books/' + encodeURIComponent(item.id))
   const openChapter = (parent: Book, item: Chapter) => navigate('/books/' + encodeURIComponent(parent.id) + '/chapters/' + encodeURIComponent(item.id))
-  const createNote = async () => {
+  const createNote = () => {
     setActionError('')
-    try {
-      const item = await api.createNote({ body: '', tags: [] })
-      setNotes((current) => [item, ...current])
-      navigate('/notes/' + encodeURIComponent(item.id))
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : '创建笔记失败')
-    }
+    setNoteDraft({ id: 'new', body: '', tags: [], updatedAt: '刚刚' })
+    navigate('/notes/new')
   }
   const createBook = async () => {
     setActionError('')
@@ -169,17 +165,32 @@ function App() {
       setActionError(error instanceof Error ? error.message : '创建章节失败')
     }
   }
-  const updateNote = (id: string, changes: Partial<Note>) => setNotes((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item))
+  const updateNote = (id: string, changes: Partial<Note>) => {
+    if (id === 'new') {
+      setNoteDraft((current) => current ? { ...current, ...changes, updatedAt: '刚刚' } : current)
+      return
+    }
+    setNotes((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item))
+  }
   const updateBook = (id: string, changes: Partial<Book>) => setBooks((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item))
   const updateChapter = (parentId: string, id: string, changes: Partial<Chapter>) => setBooks((current) => current.map((parent) => parent.id === parentId ? { ...parent, updatedAt: '刚刚', chapters: parent.chapters.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item) } : parent))
 
   const saveNote = async (id: string) => {
-    const draft = notes.find((item) => item.id === id)
+    const draft = id === 'new' ? noteDraft : notes.find((item) => item.id === id)
     if (!draft) return
     setActionError('')
+    if (!draft.body.trim()) {
+      setActionError('笔记正文不能为空，输入内容后再保存。')
+      return
+    }
     try {
-      const saved = await api.updateNote(draft)
-      setNotes((current) => current.map((item) => item.id === id ? saved : item))
+      const saved = id === 'new' ? await api.createNote(draft) : await api.updateNote(draft)
+      if (id === 'new') {
+        setNotes((current) => [saved, ...current])
+        setNoteDraft(null)
+      } else {
+        setNotes((current) => current.map((item) => item.id === id ? saved : item))
+      }
       notify('笔记已保存')
       navigate('/notes')
     } catch (error) {
@@ -204,11 +215,18 @@ function App() {
     setDialogError('')
     setDialog({
       mode: 'confirm',
-      title: '删除这条笔记？',
-      description: '删除后无法恢复。',
-      confirmLabel: '删除笔记',
+      title: id === 'new' ? '放弃这条未保存的笔记？' : '删除这条笔记？',
+      description: id === 'new' ? '当前内容尚未保存。' : '删除后无法恢复。',
+      confirmLabel: id === 'new' ? '放弃笔记' : '删除笔记',
       destructive: true,
-      onConfirm: () => { void deleteNote(id) },
+      onConfirm: () => {
+        if (id === 'new') {
+          setNoteDraft(null)
+          navigate('/notes')
+        } else {
+          void deleteNote(id)
+        }
+      },
     })
   }
 
