@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"embed"
 	"errors"
+	"io/fs"
 	"log"
 	"net/http"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -16,9 +19,18 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+//go:embed web/*
+var webFiles embed.FS
+
 func main() {
 	gin.SetMode(gin.ReleaseMode)
-	cfg := config.Load()
+	if err := config.LoadDotEnv(".env"); err != nil {
+		log.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
 	db, err := database.Open(cfg.Database)
 	if err != nil {
 		log.Fatal(err)
@@ -29,7 +41,12 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	server := &http.Server{Addr: cfg.Address, Handler: api.New(db), ReadHeaderTimeout: 5 * time.Second}
+	coverDir := filepath.Join(filepath.Dir(cfg.Database), "uploads", "covers")
+	webRoot, err := fs.Sub(webFiles, "web")
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := &http.Server{Addr: cfg.Address, Handler: api.New(db, coverDir, webRoot, api.Credentials{Username: cfg.Username, Password: cfg.Password}), ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {

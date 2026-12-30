@@ -21,6 +21,7 @@ export type Book = {
   tags: string[]
   updatedAt: string
   chapters: Chapter[]
+  coverData?: string
 }
 
 type NoteRecord = {
@@ -56,10 +57,13 @@ export type WorkspaceBackup = {
   books: Book[]
 }
 
+type TagRecord = { id: number; name: string }
+type CoverUpload = { url: string; file_name: string; content_type: string; size: number }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api' + path, {
     ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
+    headers: init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: string } | null
@@ -103,6 +107,34 @@ function chapterPayload(chapter: Pick<Chapter, 'title' | 'body' | 'tags'>) {
 }
 
 export const api = {
+  login(username: string, password: string) {
+    return request<{ username: string }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) })
+  },
+  session() {
+    return request<{ authenticated: boolean; username?: string }>('/auth/session')
+  },
+  logout() {
+    return request<void>('/auth/logout', { method: 'POST' })
+  },
+  uploadCover(file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    return request<CoverUpload>('/uploads/covers', { method: 'POST', body })
+  },
+  uploadImage(file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    return request<CoverUpload>('/uploads/images', { method: 'POST', body })
+  },
+  deleteCover(url: string) {
+    return request<void>(url.replace(/^\/api/, ''), { method: 'DELETE' })
+  },
+  async listTags() {
+    return request<TagRecord[]>('/tags')
+  },
+  async ensureTag(name: string) {
+    return request<TagRecord>('/tags', { method: 'POST', body: JSON.stringify({ name }) })
+  },
   async loadWorkspace() {
     const [notes, books] = await Promise.all([
       request<NoteRecord[]>('/notes'),
@@ -125,20 +157,63 @@ export const api = {
   async updateBook(book: Book) {
     return toBook(await request<BookRecord>(`/books/${encodeURIComponent(book.id)}`, { method: 'PUT', body: bookPayload(book) }))
   },
+  deleteBook(id: string) {
+    return request<void>(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
   async createChapter(bookId: string, chapter: Pick<Chapter, 'title' | 'body' | 'tags'>) {
     return toChapter(await request<ChapterRecord>(`/books/${encodeURIComponent(bookId)}/chapters`, { method: 'POST', body: chapterPayload(chapter) }))
   },
   async updateChapter(bookId: string, chapter: Chapter) {
     return toChapter(await request<ChapterRecord>(`/books/${encodeURIComponent(bookId)}/chapters/${encodeURIComponent(chapter.id)}`, { method: 'PUT', body: chapterPayload(chapter) }))
   },
+  deleteChapter(bookId: string, chapterId: string) {
+    return request<void>(`/books/${encodeURIComponent(bookId)}/chapters/${encodeURIComponent(chapterId)}`, { method: 'DELETE' })
+  },
   async exportWorkspace(): Promise<WorkspaceBackup> {
     const { notes, books } = await this.loadWorkspace()
-    return { app: 'zhijian', version: 1, notes, books }
+    const backupBooks: Book[] = []
+    for (const book of books) {
+      if (!book.cover.startsWith('/api/uploads/covers/')) {
+        backupBooks.push(book)
+        continue
+      }
+      const response = await fetch(book.cover)
+      if (!response.ok) throw new Error('无法读取书籍封面：' + book.title)
+      const blob = await response.blob()
+      const reader = new FileReader()
+      const coverData = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error || new Error('无法读取书籍封面'))
+        reader.readAsDataURL(blob)
+      })
+      backupBooks.push({ ...book, coverData })
+    }
+    return { app: 'zhijian', version: 1, notes, books: backupBooks }
   },
-  importWorkspace(backup: Pick<WorkspaceBackup, 'notes' | 'books'>) {
-    return request<{ status: string }>('/import', {
-      method: 'POST',
-      body: JSON.stringify({ app: 'zhijian', version: 1, ...backup }),
-    })
+  async importWorkspace(backup: Pick<WorkspaceBackup, 'notes' | 'books'>) {
+    const uploadedCovers: string[] = []
+    try {
+      const books: Book[] = []
+      for (const { coverData, ...book } of backup.books) {
+        if (!coverData) {
+          books.push(book)
+          continue
+        }
+        const response = await fetch(coverData)
+        if (!response.ok) throw new Error('备份中的封面数据无法读取')
+        const blob = await response.blob()
+        const extension = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg'
+        const cover = await this.uploadCover(new File([blob], 'cover.' + extension, { type: blob.type }))
+        uploadedCovers.push(cover.url)
+        books.push({ ...book, cover: cover.url })
+      }
+      return await request<{ status: string }>('/import', {
+        method: 'POST',
+        body: JSON.stringify({ app: 'zhijian', version: 1, notes: backup.notes, books }),
+      })
+    } catch (error) {
+      await Promise.all(uploadedCovers.map((cover) => this.deleteCover(cover).catch(() => undefined)))
+      throw error
+    }
   },
 }

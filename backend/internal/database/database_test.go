@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"zhijian/backend/internal/model"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestOpenMigratesNestedPathAndEnablesBookChapterDelete(t *testing.T) {
@@ -34,5 +37,42 @@ func TestOpenMigratesNestedPathAndEnablesBookChapterDelete(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("expected database cascade, found %d chapters", count)
+	}
+}
+
+func TestOpenBackfillsUniqueTagCatalog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	legacy, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.AutoMigrate(&model.Note{}, &model.Book{}, &model.Chapter{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Create(&model.Note{Body: "old", Tags: []string{"go", "writing"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Create(&model.Book{Title: "Book", Tags: []string{"go"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	legacyDB, err := legacy.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { sqlDB, _ := db.DB(); _ = sqlDB.Close() }()
+	var tags []model.Tag
+	if err := db.Order("name").Find(&tags).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 2 || tags[0].Name != "go" || tags[1].Name != "writing" {
+		t.Fatalf("unexpected tag catalog: %+v", tags)
 	}
 }

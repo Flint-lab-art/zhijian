@@ -3,8 +3,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
+	"io/fs"
 	"net/http"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,17 +17,62 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const maxRequestBytes = 2 << 20
 
-type Server struct{ db *gorm.DB }
+var htmlTags = regexp.MustCompile(`(?s)<[^>]*>`)
+var imageWithSource = regexp.MustCompile(`(?is)<img\b[^>]*\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)`)
 
-func New(db *gorm.DB) http.Handler {
-	s := &Server{db: db}
+func hasChapterContent(content string) bool {
+	if imageWithSource.MatchString(content) {
+		return true
+	}
+	text := html.UnescapeString(htmlTags.ReplaceAllString(content, ""))
+	return strings.TrimSpace(text) != ""
+}
+
+type Server struct {
+	db          *gorm.DB
+	coverDir    string
+	imageDir    string
+	credentials Credentials
+	sessions    *sessionStore
+}
+
+func New(db *gorm.DB, options ...any) http.Handler {
+	coverDir := filepath.Join("data", "uploads", "covers")
+	if len(options) > 0 {
+		if dir, ok := options[0].(string); ok && dir != "" {
+			coverDir = dir
+		}
+	}
+	var webRoot fs.FS
+	var credentials Credentials
+	for _, option := range options[1:] {
+		if staticFiles, ok := option.(fs.FS); ok {
+			webRoot = staticFiles
+		}
+		if auth, ok := option.(Credentials); ok {
+			credentials = auth
+		}
+	}
+	s := &Server{db: db, coverDir: coverDir, imageDir: filepath.Join(filepath.Dir(coverDir), "images"), credentials: credentials, sessions: newSessionStore()}
 	r := gin.New()
 	r.Use(gin.Recovery())
+	r.Use(s.authMiddleware)
 	r.GET("/api/health", s.health)
+	r.POST("/api/auth/login", s.login)
+	r.GET("/api/auth/session", s.currentSession)
+	r.POST("/api/auth/logout", s.logout)
+	r.POST("/api/uploads/covers", s.uploadCover)
+	r.GET("/api/uploads/covers/:filename", s.getCover)
+	r.DELETE("/api/uploads/covers/:filename", s.deleteCover)
+	r.POST("/api/uploads/images", s.uploadImage)
+	r.GET("/api/uploads/images/:filename", s.getImage)
+	r.GET("/api/tags", s.listTags)
+	r.POST("/api/tags", s.ensureTag)
 	r.GET("/api/notes", s.listNotes)
 	r.POST("/api/notes", s.createNote)
 	r.GET("/api/notes/:id", s.getNote)
@@ -41,10 +90,63 @@ func New(db *gorm.DB) http.Handler {
 	r.DELETE("/api/books/:bookID/chapters/:chapterID", s.deleteChapter)
 	r.GET("/api/export", s.exportData)
 	r.POST("/api/import", s.importData)
+	if webRoot != nil {
+		r.NoRoute(spaHandler(webRoot))
+	}
 	return r
 }
 
 func (s *Server) health(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
+
+func spaHandler(files fs.FS) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		path := strings.TrimPrefix(c.Request.URL.Path, "/")
+		if path == "" {
+			path = "index.html"
+		}
+		if _, err := fs.Stat(files, path); err != nil {
+			path = "index.html"
+		}
+		http.ServeFileFS(c.Writer, c.Request, files, path)
+	}
+}
+
+func (s *Server) listTags(c *gin.Context) {
+	var tags []model.Tag
+	if err := s.db.Order("name asc").Find(&tags).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, tags)
+}
+
+func (s *Server) ensureTag(c *gin.Context) {
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !decode(c, &input) {
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		badRequest(c, "tag name is required")
+		return
+	}
+	if len([]rune(name)) > 100 {
+		badRequest(c, "tag name must be at most 100 characters")
+		return
+	}
+	if err := ensureTags(s.db, []string{name}); err != nil {
+		fail(c, err)
+		return
+	}
+	var tag model.Tag
+	if err := s.db.Where("name = ?", name).First(&tag).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, tag)
+}
 
 type noteInput struct {
 	ID        json.RawMessage `json:"id,omitempty"`
@@ -82,6 +184,10 @@ func (s *Server) createNote(c *gin.Context) {
 		return
 	}
 	note := model.Note{Title: strings.TrimSpace(input.Title), Body: input.Body, Tags: cleanTags(input.Tags)}
+	if err := ensureTags(s.db, note.Tags); err != nil {
+		fail(c, err)
+		return
+	}
 	if err := s.db.Create(&note).Error; err != nil {
 		fail(c, err)
 		return
@@ -123,6 +229,10 @@ func (s *Server) updateNote(c *gin.Context) {
 	}
 	if strings.TrimSpace(note.Body) == "" {
 		badRequest(c, "note body is required")
+		return
+	}
+	if err := ensureTags(s.db, note.Tags); err != nil {
+		fail(c, err)
 		return
 	}
 	if err := s.db.Save(&note).Error; err != nil {
@@ -181,7 +291,18 @@ func (s *Server) createBook(c *gin.Context) {
 		badRequest(c, "title must be at most 300 characters")
 		return
 	}
-	book := model.Book{Title: strings.TrimSpace(input.Title), Description: input.Description, Cover: input.Cover, Tags: cleanTags(input.Tags)}
+	if !s.validateBookCover(c, input.Cover) {
+		return
+	}
+	cover := input.Cover
+	if cover == "" {
+		cover = "sage"
+	}
+	book := model.Book{Title: strings.TrimSpace(input.Title), Description: input.Description, Cover: cover, Tags: cleanTags(input.Tags)}
+	if err := ensureTags(s.db, book.Tags); err != nil {
+		fail(c, err)
+		return
+	}
 	if err := s.db.Create(&book).Error; err != nil {
 		fail(c, err)
 		return
@@ -225,10 +346,25 @@ func (s *Server) updateBook(c *gin.Context) {
 		badRequest(c, "title must be at most 300 characters")
 		return
 	}
-	book.Title, book.Description, book.Cover, book.Tags = strings.TrimSpace(input.Title), input.Description, input.Cover, cleanTags(input.Tags)
+	if !s.validateBookCover(c, input.Cover) {
+		return
+	}
+	oldCover := book.Cover
+	cover := input.Cover
+	if cover == "" {
+		cover = "sage"
+	}
+	book.Title, book.Description, book.Cover, book.Tags = strings.TrimSpace(input.Title), input.Description, cover, cleanTags(input.Tags)
+	if err := ensureTags(s.db, book.Tags); err != nil {
+		fail(c, err)
+		return
+	}
 	if err := s.db.Save(&book).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	if oldCover != book.Cover {
+		s.removeCoverIfUnused(oldCover)
 	}
 	c.JSON(http.StatusOK, book)
 }
@@ -252,6 +388,7 @@ func (s *Server) deleteBook(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	s.removeCoverIfUnused(book.Cover)
 	c.Status(http.StatusNoContent)
 }
 
@@ -302,7 +439,16 @@ func (s *Server) createChapter(c *gin.Context) {
 		badRequest(c, "title must be at most 300 characters")
 		return
 	}
-	chapter := model.Chapter{BookID: id, Title: strings.TrimSpace(input.Title), ContentHTML: sanitize.HTML(input.ContentHTML), Tags: cleanTags(input.Tags)}
+	content := sanitize.HTML(input.ContentHTML)
+	if !hasChapterContent(content) {
+		badRequest(c, "chapter content is required")
+		return
+	}
+	chapter := model.Chapter{BookID: id, Title: strings.TrimSpace(input.Title), ContentHTML: content, Tags: cleanTags(input.Tags)}
+	if err := ensureTags(s.db, chapter.Tags); err != nil {
+		fail(c, err)
+		return
+	}
 	if err := s.db.Create(&chapter).Error; err != nil {
 		fail(c, err)
 		return
@@ -337,7 +483,16 @@ func (s *Server) updateChapter(c *gin.Context) {
 		badRequest(c, "title must be at most 300 characters")
 		return
 	}
-	chapter.Title, chapter.ContentHTML, chapter.Tags = strings.TrimSpace(input.Title), sanitize.HTML(input.ContentHTML), cleanTags(input.Tags)
+	content := sanitize.HTML(input.ContentHTML)
+	if !hasChapterContent(content) {
+		badRequest(c, "chapter content is required")
+		return
+	}
+	chapter.Title, chapter.ContentHTML, chapter.Tags = strings.TrimSpace(input.Title), content, cleanTags(input.Tags)
+	if err := ensureTags(s.db, chapter.Tags); err != nil {
+		fail(c, err)
+		return
+	}
 	if err := s.db.Save(&chapter).Error; err != nil {
 		fail(c, err)
 		return
@@ -458,12 +613,29 @@ func (s *Server) importData(c *gin.Context) {
 			badRequest(c, "book has too many chapters")
 			return
 		}
+		if !s.validBookCover(book.Cover) {
+			badRequest(c, "imported book cover is unavailable or invalid")
+			return
+		}
 		for _, ch := range book.Chapters {
 			if strings.TrimSpace(ch.Title) == "" || len(ch.Title) > 300 {
 				badRequest(c, "chapter title is required and must be at most 300 characters")
 				return
 			}
+			content := ch.ContentHTML
+			if content == "" {
+				content = ch.Body
+			}
+			if !hasChapterContent(sanitize.HTML(content)) {
+				badRequest(c, "imported chapter content is required")
+				return
+			}
 		}
+	}
+	var oldCovers []string
+	if err := s.db.Model(&model.Book{}).Pluck("cover", &oldCovers).Error; err != nil {
+		fail(c, err)
+		return
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&model.Chapter{}).Error; err != nil {
@@ -476,12 +648,20 @@ func (s *Server) importData(c *gin.Context) {
 			return err
 		}
 		for _, n := range payload.Notes {
-			if err := tx.Create(&model.Note{Title: strings.TrimSpace(n.Title), Body: n.Body, Tags: cleanTags(n.Tags)}).Error; err != nil {
+			tags := cleanTags(n.Tags)
+			if err := ensureTags(tx, tags); err != nil {
+				return err
+			}
+			if err := tx.Create(&model.Note{Title: strings.TrimSpace(n.Title), Body: n.Body, Tags: tags}).Error; err != nil {
 				return err
 			}
 		}
 		for _, b := range payload.Books {
-			book := model.Book{Title: strings.TrimSpace(b.Title), Description: b.Description, Cover: b.Cover, Tags: cleanTags(b.Tags)}
+			bookTags := cleanTags(b.Tags)
+			if err := ensureTags(tx, bookTags); err != nil {
+				return err
+			}
+			book := model.Book{Title: strings.TrimSpace(b.Title), Description: b.Description, Cover: b.Cover, Tags: bookTags}
 			if err := tx.Create(&book).Error; err != nil {
 				return err
 			}
@@ -490,7 +670,11 @@ func (s *Server) importData(c *gin.Context) {
 				if content == "" {
 					content = ch.Body
 				}
-				chapter := model.Chapter{BookID: book.ID, Title: strings.TrimSpace(ch.Title), ContentHTML: sanitize.HTML(content), Tags: cleanTags(ch.Tags)}
+				chapterTags := cleanTags(ch.Tags)
+				if err := ensureTags(tx, chapterTags); err != nil {
+					return err
+				}
+				chapter := model.Chapter{BookID: book.ID, Title: strings.TrimSpace(ch.Title), ContentHTML: sanitize.HTML(content), Tags: chapterTags}
 				if err := tx.Create(&chapter).Error; err != nil {
 					return err
 				}
@@ -501,6 +685,9 @@ func (s *Server) importData(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	for _, cover := range oldCovers {
+		s.removeCoverIfUnused(cover)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "imported"})
 }
@@ -542,6 +729,17 @@ func cleanTags(tags []string) []string {
 		}
 	}
 	return out
+}
+
+func ensureTags(db *gorm.DB, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	records := make([]model.Tag, 0, len(names))
+	for _, name := range names {
+		records = append(records, model.Tag{Name: name})
+	}
+	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoNothing: true}).Create(&records).Error
 }
 
 func sanitizeBook(book *model.Book) {
