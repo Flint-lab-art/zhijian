@@ -6,3 +6,4 @@
 /backend/cmd/server/web/
 /frontend/test-results/
 /frontend/playwright-report/
+*.tar
