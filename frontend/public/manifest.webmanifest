@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "知笺",
+  "short_name": "知笺",
+  "description": "个人笔记与生活记录",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f7f9f7",
+  "theme_color": "#28664d",
+  "icons": [{ "src": "/logo-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

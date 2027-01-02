@@ -1,0 +1,14 @@
+services:
+  zhijian:
+    image: zhijian:latest
+    container_name: zhijian
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+volumes:
+  zhijian-data:

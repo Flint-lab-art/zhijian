@@ -7,6 +7,7 @@ export type Note = {
 
 export type Chapter = {
   id: string
+  parentId: string | null
   title: string
   body: string
   tags: string[]
@@ -24,6 +25,10 @@ export type Book = {
   coverData?: string
 }
 
+export type LifePhoto = { url: string; alt: string; data?: string }
+export type LifeRecord = { id: string; occurredAt: string; text: string; place: string; photos: LifePhoto[] }
+export type LifeRecordPage = { items: LifeRecord[]; nextCursor?: string }
+
 type NoteRecord = {
   id: number
   title: string
@@ -34,6 +39,7 @@ type NoteRecord = {
 
 type ChapterRecord = {
   id: number
+  parent_id: number | null
   title: string
   content_html: string
   tags: string[] | null
@@ -55,10 +61,12 @@ export type WorkspaceBackup = {
   version: 1
   notes: Note[]
   books: Book[]
+  lifeRecords: LifeRecord[]
 }
 
 type TagRecord = { id: number; name: string }
 type CoverUpload = { url: string; file_name: string; content_type: string; size: number }
+type LifeRecordRow = { id: number; text: string; place: string; occurred_at: string; photos: string[]; created_at: string; updated_at: string }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api' + path, {
@@ -84,7 +92,7 @@ function toNote(record: NoteRecord): Note {
 }
 
 function toChapter(record: ChapterRecord): Chapter {
-  return { id: String(record.id), title: record.title, body: record.content_html, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
+  return { id: String(record.id), parentId: record.parent_id == null ? null : String(record.parent_id), title: record.title, body: record.content_html, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
 }
 
 function toBook(record: BookRecord): Book {
@@ -92,6 +100,39 @@ function toBook(record: BookRecord): Book {
     id: String(record.id), title: record.title, description: record.description, cover: record.cover || 'sage',
     tags: record.tags ?? [], updatedAt: displayTime(record.updated_at), chapters: (record.chapters ?? []).map(toChapter),
   }
+}
+
+function toLifeRecord(record: LifeRecordRow): LifeRecord {
+  return { id: String(record.id), text: record.text, place: record.place, occurredAt: record.occurred_at, photos: (record.photos ?? []).map((url) => ({ url, alt: '生活记录图片' })) }
+}
+
+function readAsDataURL(blob: Blob) {
+  const reader = new FileReader()
+  return new Promise<string>((resolve, reject) => {
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error || new Error('无法读取图片'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function mapChapterImageSources(html: string, mapSource: (source: string) => Promise<string>) {
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  for (const image of Array.from(document.body.querySelectorAll('img[src]'))) {
+    const source = image.getAttribute('src')
+    if (source) image.setAttribute('src', await mapSource(source))
+  }
+  return document.body.innerHTML
+}
+
+function imageExtension(contentType: string) {
+  const extensionByType: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  }
+  const extension = extensionByType[contentType.toLowerCase().split(';', 1)[0]]
+  if (!extension) throw new Error('备份中的图片格式不受支持')
+  return extension
 }
 
 function notePayload(note: Pick<Note, 'body' | 'tags'>) {
@@ -102,8 +143,8 @@ function bookPayload(book: Pick<Book, 'title' | 'description' | 'cover' | 'tags'
   return JSON.stringify({ title: book.title, description: book.description, cover: book.cover, tags: book.tags })
 }
 
-function chapterPayload(chapter: Pick<Chapter, 'title' | 'body' | 'tags'>) {
-  return JSON.stringify({ title: chapter.title, content_html: chapter.body, tags: chapter.tags })
+function chapterPayload(chapter: Pick<Chapter, 'title' | 'body' | 'tags' | 'parentId'>) {
+  return JSON.stringify({ title: chapter.title, content_html: chapter.body, tags: chapter.tags, parent_id: chapter.parentId ? Number(chapter.parentId) : null })
 }
 
 export const api = {
@@ -121,10 +162,18 @@ export const api = {
     body.append('file', file)
     return request<CoverUpload>('/uploads/covers', { method: 'POST', body })
   },
-  uploadImage(file: File) {
+  uploadNoteImage(file: File) {
     const body = new FormData()
     body.append('file', file)
-    return request<CoverUpload>('/uploads/images', { method: 'POST', body })
+    return request<CoverUpload>('/uploads/notes', { method: 'POST', body })
+  },
+  uploadLifeImage(file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    return request<CoverUpload>('/uploads/life', { method: 'POST', body })
+  },
+  deleteImage(url: string) {
+    return request<void>(url.replace(/^\/api/, ''), { method: 'DELETE' })
   },
   deleteCover(url: string) {
     return request<void>(url.replace(/^\/api/, ''), { method: 'DELETE' })
@@ -141,6 +190,21 @@ export const api = {
       request<BookRecord[]>('/books'),
     ])
     return { notes: notes.map(toNote), books: books.map(toBook) }
+  },
+  async listLifeRecords(cursor?: string, limit = 20): Promise<LifeRecordPage> {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    const page = await request<{ items: LifeRecordRow[]; next_cursor?: string }>('/life-records?' + params.toString())
+    return { items: page.items.map(toLifeRecord), nextCursor: page.next_cursor }
+  },
+  async createLifeRecord(input: { text: string; place: string; occurredAt: string; photos: string[] }) {
+    return toLifeRecord(await request<LifeRecordRow>('/life-records', {
+      method: 'POST',
+      body: JSON.stringify({ text: input.text, place: input.place, occurred_at: input.occurredAt, photos: input.photos }),
+    }))
+  },
+  deleteLifeRecord(id: string) {
+    return request<void>(`/life-records/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
   async createNote(note: Pick<Note, 'body' | 'tags'>) {
     return toNote(await request<NoteRecord>('/notes', { method: 'POST', body: notePayload(note) }))
@@ -160,7 +224,7 @@ export const api = {
   deleteBook(id: string) {
     return request<void>(`/books/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
-  async createChapter(bookId: string, chapter: Pick<Chapter, 'title' | 'body' | 'tags'>) {
+  async createChapter(bookId: string, chapter: Pick<Chapter, 'title' | 'body' | 'tags' | 'parentId'>) {
     return toChapter(await request<ChapterRecord>(`/books/${encodeURIComponent(bookId)}/chapters`, { method: 'POST', body: chapterPayload(chapter) }))
   },
   async updateChapter(bookId: string, chapter: Chapter) {
@@ -171,27 +235,58 @@ export const api = {
   },
   async exportWorkspace(): Promise<WorkspaceBackup> {
     const { notes, books } = await this.loadWorkspace()
+    const archivedChapterImages = new Map<string, string>()
+    const lifeRecords: LifeRecord[] = []
+    let cursor: string | undefined
+    do {
+      const page = await this.listLifeRecords(cursor, 50)
+      lifeRecords.push(...page.items)
+      cursor = page.nextCursor
+    } while (cursor)
+    for (const record of lifeRecords) {
+      for (const photo of record.photos) {
+        const response = await fetch(photo.url)
+        if (!response.ok) throw new Error('无法读取生活记录图片')
+        photo.data = await readAsDataURL(await response.blob())
+      }
+    }
     const backupBooks: Book[] = []
     for (const book of books) {
+      const chapters = await Promise.all(book.chapters.map(async (chapter) => ({
+        ...chapter,
+        body: await mapChapterImageSources(chapter.body, async (source) => {
+          let imageURL: URL
+          try {
+            imageURL = new URL(source, window.location.origin)
+          } catch {
+            return source
+          }
+          if (imageURL.origin !== window.location.origin || !imageURL.pathname.startsWith('/api/uploads/notes/')) return source
+          const archived = archivedChapterImages.get(source)
+          if (archived) return archived
+          const response = await fetch(source)
+          if (!response.ok) throw new Error('无法读取章节中的图片')
+          const data = await readAsDataURL(await response.blob())
+          archivedChapterImages.set(source, data)
+          return data
+        }),
+      })))
       if (!book.cover.startsWith('/api/uploads/covers/')) {
-        backupBooks.push(book)
+        backupBooks.push({ ...book, chapters })
         continue
       }
       const response = await fetch(book.cover)
       if (!response.ok) throw new Error('无法读取书籍封面：' + book.title)
       const blob = await response.blob()
-      const reader = new FileReader()
-      const coverData = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error || new Error('无法读取书籍封面'))
-        reader.readAsDataURL(blob)
-      })
-      backupBooks.push({ ...book, coverData })
+      const coverData = await readAsDataURL(blob)
+      backupBooks.push({ ...book, chapters, coverData })
     }
-    return { app: 'zhijian', version: 1, notes, books: backupBooks }
+    return { app: 'zhijian', version: 1, notes, books: backupBooks, lifeRecords }
   },
-  async importWorkspace(backup: Pick<WorkspaceBackup, 'notes' | 'books'>) {
+  async importWorkspace(backup: Pick<WorkspaceBackup, 'notes' | 'books' | 'lifeRecords'>) {
     const uploadedCovers: string[] = []
+    const uploadedImages: string[] = []
+    const restoredChapterImages = new Map<string, string>()
     try {
       const books: Book[] = []
       for (const { coverData, ...book } of backup.books) {
@@ -207,12 +302,46 @@ export const api = {
         uploadedCovers.push(cover.url)
         books.push({ ...book, cover: cover.url })
       }
+      for (const book of books) {
+        book.chapters = await Promise.all(book.chapters.map(async (chapter) => ({
+          ...chapter,
+          body: await mapChapterImageSources(chapter.body, async (source) => {
+            if (!source.startsWith('data:image/')) return source
+            const restored = restoredChapterImages.get(source)
+            if (restored) return restored
+            const response = await fetch(source)
+            if (!response.ok) throw new Error('备份中的章节图片无法读取')
+            const blob = await response.blob()
+            const extension = imageExtension(blob.type)
+            const uploaded = await this.uploadNoteImage(new File([blob], 'chapter-image.' + extension, { type: blob.type }))
+            uploadedImages.push(uploaded.url)
+            restoredChapterImages.set(source, uploaded.url)
+            return uploaded.url
+          }),
+        })))
+      }
+      const lifeRecords = []
+      for (const record of backup.lifeRecords) {
+        const photos: string[] = []
+        for (const photo of record.photos) {
+          if (!photo.data) throw new Error('备份中缺少生活记录图片数据')
+          const response = await fetch(photo.data)
+          if (!response.ok) throw new Error('备份中的生活记录图片无法读取')
+          const blob = await response.blob()
+          const extension = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg'
+          const uploaded = await this.uploadLifeImage(new File([blob], 'life-photo.' + extension, { type: blob.type }))
+          uploadedImages.push(uploaded.url)
+          photos.push(uploaded.url)
+        }
+        lifeRecords.push({ text: record.text, place: record.place, occurred_at: record.occurredAt, photos })
+      }
       return await request<{ status: string }>('/import', {
         method: 'POST',
-        body: JSON.stringify({ app: 'zhijian', version: 1, notes: backup.notes, books }),
+        body: JSON.stringify({ app: 'zhijian', version: 1, notes: backup.notes, books, life_records: lifeRecords }),
       })
     } catch (error) {
       await Promise.all(uploadedCovers.map((cover) => this.deleteCover(cover).catch(() => undefined)))
+      await Promise.all(uploadedImages.map((url) => this.deleteImage(url).catch(() => undefined)))
       throw error
     }
   },

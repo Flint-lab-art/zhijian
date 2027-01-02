@@ -9,6 +9,8 @@ import (
 func TestLoadDefaultsAndEnvironment(t *testing.T) {
 	t.Setenv("ZHIJIAN_ADDR", "")
 	t.Setenv("ZHIJIAN_DB_PATH", "")
+	t.Setenv("ZHIJIAN_COOKIE_SECURE", "")
+	t.Setenv("ZHIJIAN_TRUSTED_PROXIES", "")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load should reject missing account credentials")
 	}
@@ -17,8 +19,38 @@ func TestLoadDefaultsAndEnvironment(t *testing.T) {
 	t.Setenv("ZHIJIAN_USERNAME", "reader")
 	t.Setenv("ZHIJIAN_PASSWORD", "secret")
 	got, err := Load()
-	if err != nil || got.Address != "127.0.0.1:9000" || got.Database != "./tmp/test.db" || got.Username != "reader" || got.Password != "secret" {
+	if err != nil || got.Address != "127.0.0.1:9000" || got.Database != "./tmp/test.db" || got.Username != "reader" || got.Password != "secret" || got.CookieSecure {
 		t.Fatalf("environment not loaded: %+v", got)
+	}
+}
+
+func TestLoadTrustedProxyCIDRs(t *testing.T) {
+	t.Setenv("ZHIJIAN_USERNAME", "reader")
+	t.Setenv("ZHIJIAN_PASSWORD", "secret")
+	t.Setenv("ZHIJIAN_TRUSTED_PROXIES", "127.0.0.1, 172.20.0.0/16")
+	got, err := Load()
+	if err != nil || len(got.TrustedProxies) != 2 || got.TrustedProxies[1] != "172.20.0.0/16" {
+		t.Fatalf("trusted proxies not loaded: %+v, %v", got.TrustedProxies, err)
+	}
+	for _, invalid := range []string{"not-an-ip", "0.0.0.0/0", "::/0", "127.0.0.1,"} {
+		t.Setenv("ZHIJIAN_TRUSTED_PROXIES", invalid)
+		if _, err := Load(); err == nil {
+			t.Errorf("invalid trusted proxy configuration %q was accepted", invalid)
+		}
+	}
+}
+
+func TestLoadCookieSecureSetting(t *testing.T) {
+	t.Setenv("ZHIJIAN_USERNAME", "reader")
+	t.Setenv("ZHIJIAN_PASSWORD", "secret")
+	t.Setenv("ZHIJIAN_COOKIE_SECURE", "true")
+	got, err := Load()
+	if err != nil || !got.CookieSecure {
+		t.Fatalf("secure cookie setting not loaded: %+v, %v", got, err)
+	}
+	t.Setenv("ZHIJIAN_COOKIE_SECURE", "sometimes")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid secure cookie setting was accepted")
 	}
 }
 

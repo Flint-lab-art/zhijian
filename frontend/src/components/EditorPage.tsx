@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import Image from '@tiptap/extension-image'
@@ -46,7 +46,9 @@ type EditorPageProps = {
   onDelete: () => void
 }
 type SlashMenuState = { from: number; to: number; top: number; left: number; query: string }
-type SlashCommand = { title: string; description: string; keywords: string[]; icon: ReactNode; run: () => void }
+type SlashCommand =
+  | { title: string; description: string; keywords: string[]; icon: ReactNode; run: () => void }
+  | { title: string; description: string; keywords: string[]; icon: ReactNode; action: 'image-picker' }
 
 function plainText(html: string) {
   return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -132,8 +134,8 @@ export default function EditorPage({ note, onTitleChange, onAddTag, onBodyChange
     editorRef.current = editor
     return () => { editorRef.current = null }
   }, [editor])
-  const openImagePicker = useCallback(() => imageInputRef.current?.click(), [])
   const hasContent = Boolean(plainText(note.body) || /<img\b/i.test(note.body))
+  const characterCount = Array.from(plainText(note.body)).length
   const slashCommands: SlashCommand[] = [
     { title: '标题 2', description: '插入二级标题', keywords: ['heading', 'h2', '标题'], icon: <Heading2 size={16} />, run: () => editor?.chain().focus().toggleHeading({ level: 2 }).run() },
     { title: '标题 3', description: '插入三级标题', keywords: ['heading', 'h3', '标题'], icon: <Heading2 size={16} />, run: () => editor?.chain().focus().toggleHeading({ level: 3 }).run() },
@@ -142,7 +144,7 @@ export default function EditorPage({ note, onTitleChange, onAddTag, onBodyChange
     { title: '引用', description: '插入引用区块', keywords: ['quote', 'blockquote', '引用'], icon: <TextQuote size={16} />, run: () => editor?.chain().focus().toggleBlockquote().run() },
     { title: '代码块', description: '插入等宽代码区块', keywords: ['code', '代码'], icon: <FileText size={16} />, run: () => editor?.chain().focus().toggleCodeBlock().run() },
     { title: '分割线', description: '分隔内容区块', keywords: ['divider', 'line', '分割'], icon: <Minus size={16} />, run: () => editor?.chain().focus().setHorizontalRule().run() },
-    { title: '图片', description: '上传并插入图片', keywords: ['image', 'picture', '图片'], icon: <Upload size={16} />, run: openImagePicker },
+    { title: '图片', description: '上传并插入图片', keywords: ['image', 'picture', '图片'], icon: <Upload size={16} />, action: 'image-picker' },
   ]
   const visibleSlashCommands = slashCommands.filter((command) => {
     const query = slashMenu?.query.trim()
@@ -152,7 +154,11 @@ export default function EditorPage({ note, onTitleChange, onAddTag, onBodyChange
     if (!editor || !slashMenu) return
     editor.chain().focus().deleteRange({ from: slashMenu.from, to: slashMenu.to }).run()
     setSlashMenu(null)
-    command.run()
+    if ('action' in command && command.action === 'image-picker') {
+      imageInputRef.current?.click()
+      return
+    }
+    if ('run' in command) command.run()
   }
   const handleEditorKeyDown = (event: KeyboardEvent) => {
     if (!slashMenu || !visibleSlashCommands.length) {
@@ -201,7 +207,7 @@ export default function EditorPage({ note, onTitleChange, onAddTag, onBodyChange
       <div className="editor-toolbar"><div className="toolbar-group"><button className={editor?.isActive('bold') ? 'is-active' : ''} aria-label="粗体" title="粗体" onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={16} /></button><button className={editor?.isActive('italic') ? 'is-active' : ''} aria-label="斜体" title="斜体" onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={16} /></button><button className={editor?.isActive('heading', { level: 2 }) ? 'is-active' : ''} aria-label="二级标题" title="二级标题" onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}><Heading2 size={16} /></button><span className="toolbar-separator" /><button className={editor?.isActive('bulletList') ? 'is-active' : ''} aria-label="项目列表" title="项目列表" onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={17} /></button><button className={editor?.isActive('blockquote') ? 'is-active' : ''} aria-label="引用" title="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()}><TextQuote size={16} /></button></div><button type="button" className="slash-command-trigger" aria-label="插入内容块" title="插入内容块" onMouseDown={(event) => event.preventDefault()} onClick={openSlashMenu}><Command size={14} /><span>插入块</span><kbd>/</kbd></button></div>
       <EditorContent editor={editor} className="rich-editor" onBlur={() => setSlashMenu(null)} />
       <input ref={imageInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => chooseImageFile(event.currentTarget.files)} />
-      <div className="editor-bottom"><span className={imageError ? 'editor-feedback editor-feedback-error' : 'editor-feedback'} role={imageError ? 'alert' : undefined}>{imageError || (!hasContent ? '添加文字或图片后才能保存' : plainText(note.body) + ' 字')}</span><span className="editor-format-label"><FileText size={12} /> HTML</span></div>
+      <div className="editor-bottom"><span className={imageError ? 'editor-feedback editor-feedback-error' : 'editor-feedback'} role={imageError ? 'alert' : undefined}>{imageError || (!hasContent ? '添加文字或图片后才能保存' : `${characterCount} 字`)}</span><span className="editor-format-label"><FileText size={12} /> HTML</span></div>
     </div>
     {slashMenu && createPortal(<div className="slash-command-menu" style={{ top: slashMenu.top, left: slashMenu.left }} role="listbox" aria-label="插入内容块">
       <p className="slash-command-heading">插入内容块</p>

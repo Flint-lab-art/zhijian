@@ -1,0 +1,187 @@
+.life-page { width: min(100%, 1180px); padding-top: 34px; }
+.life-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin: 0 0 28px; padding-bottom: 22px; border-bottom: 1px solid var(--border); }
+.life-heading h1 { margin: 0; color: var(--foreground); font-size: 26px; font-weight: 650; line-height: 1.25; }
+.life-heading .page-eyebrow { margin-bottom: 7px; }
+.life-heading .page-description { margin-top: 7px; }
+.life-composer { max-width: 760px; margin: 0 auto 32px; padding: 15px 0 13px; border-top: 1px solid var(--border-strong); border-bottom: 1px solid var(--border); }
+.life-composer-top { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+.life-composer-mark { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 6px; background: #e7f2eb; color: #428263; }
+.dark .life-composer-mark { background: #243a2e; color: #98c8aa; }
+.life-composer-top strong { flex: 1; color: var(--foreground); font-size: 11px; font-weight: 600; }
+.life-icon-button { width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.life-icon-button:hover { background: var(--muted); color: var(--foreground); }
+.life-composer textarea { width: 100%; min-height: 82px; resize: vertical; padding: 9px 0; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 12px; line-height: 1.75; }
+.life-composer textarea::placeholder { color: var(--muted-foreground); opacity: .75; }
+.life-draft-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.life-draft-photo { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 5px; background: var(--muted); }
+.life-draft-photo img { width: 100%; height: 100%; object-fit: cover; }
+.life-photo-remove { position: absolute; top: 5px; right: 5px; width: 23px; height: 23px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(18, 26, 22, .68); color: white; cursor: pointer; }
+.life-composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.life-composer-fields { min-width: 0; display: flex; align-items: center; gap: 12px; }
+.life-date-field, .life-place-field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); }
+.life-date-field input, .life-place-field input { width: 136px; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 9px; }
+.life-date-field input { width: 160px; }
+.life-place-field input { width: 80px; }
+.life-date-field input:focus, .life-place-field input:focus { color: var(--foreground); }
+.life-attach-button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground); font-size: 9px; cursor: pointer; }
+.life-attach-button:hover { background: var(--muted); color: var(--foreground); }
+.life-form-error { margin: 8px 0 0; color: var(--destructive); font-size: 10px; }
+.life-layout { display: grid; grid-template-columns: 155px minmax(0, 760px); justify-content: center; align-items: start; gap: 43px; }
+.life-month-rail { position: sticky; top: 22px; display: flex; flex-direction: column; gap: 4px; padding: 11px 0 0 15px; border-left: 1px solid var(--border); }
+.life-rail-label { margin: 0 0 7px; color: var(--muted-foreground); font-size: 9px; font-weight: 650; }
+.life-month-link { display: flex; align-items: center; gap: 8px; min-height: 29px; color: var(--muted-foreground); font-size: 10px; text-decoration: none; transition: color .15s; }
+.life-month-link:hover { color: var(--primary); }
+.life-month-dot { width: 6px; height: 6px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--background); }
+.life-month-link:hover .life-month-dot { border-color: var(--primary); background: var(--primary); }
+.life-rail-empty { color: var(--muted-foreground); font-size: 10px; }
+.life-stream { min-width: 0; }
+.life-month-group { scroll-margin-top: 26px; }
+.life-month-heading { display: flex; align-items: baseline; gap: 10px; padding: 0 0 11px; border-bottom: 1px solid var(--border); color: var(--foreground); font-size: 13px; font-weight: 620; }
+.life-month-heading small { color: var(--muted-foreground); font-size: 9px; font-weight: 400; }
+.life-record { position: relative; display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 18px; padding: 20px 0 25px; border-bottom: 1px solid var(--border); }
+.life-record-date { display: flex; flex-direction: column; align-items: flex-start; padding-top: 1px; color: var(--muted-foreground); }
+.life-record-date strong { color: var(--foreground); font-size: 23px; font-weight: 560; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.life-record-date span { margin-top: 5px; font-size: 9px; }
+.life-record-date i { margin-top: 4px; color: var(--muted-foreground); font-size: 9px; font-style: normal; font-variant-numeric: tabular-nums; }
+.life-record-body { min-width: 0; }
+.life-record-meta { display: flex; align-items: center; gap: 10px; min-height: 16px; margin: 1px 0 9px; color: var(--muted-foreground); font-size: 9px; }
+.life-record-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.life-record-text { margin: 0 0 12px; color: var(--foreground); font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.life-photo { overflow: hidden; margin: 11px 0 0; border: 1px solid var(--border); border-radius: 6px; background: var(--muted); }
+.life-photo img { display: block; width: 100%; max-height: 540px; aspect-ratio: 16 / 10; object-fit: cover; color: var(--muted-foreground); font-size: 10px; }
+.life-photo figcaption { display: flex; align-items: center; min-height: 27px; padding: 0 9px; color: var(--muted-foreground); font-size: 8px; }
+.life-photo figcaption span { display: inline-flex; align-items: center; gap: 5px; }
+.life-stream-end { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 23px 0 12px; color: var(--muted-foreground); font-size: 9px; }
+.life-stream-end span { width: 24px; height: 1px; background: var(--border); }
+.life-empty { min-height: 310px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.life-empty > span { width: 43px; height: 43px; display: grid; place-items: center; margin-bottom: 13px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--primary); }
+.life-empty h2 { margin: 0 0 5px; color: var(--foreground); font-size: 14px; font-weight: 600; }
+.life-empty p { margin: 0 0 14px; color: var(--muted-foreground); font-size: 10px; }
+.life-loading { min-height: 190px; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted-foreground); font-size: 10px; }
+.life-load-error { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 130px; color: var(--destructive); font-size: 10px; }
+.life-load-error p { margin: 0; }
+.life-load-more { display: flex; justify-content: center; padding: 18px 0 6px; }
+.life-delete-button { display: grid; width: 25px; height: 25px; place-items: center; margin-left: auto; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground); opacity: 0; cursor: pointer; }
+.life-record:hover .life-delete-button, .life-record:focus-within .life-delete-button { opacity: .8; }
+.life-delete-button:hover { background: color-mix(in srgb, var(--destructive), transparent 90%); color: var(--destructive); opacity: 1; }
+.life-delete-confirm { display: flex; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 12px; padding: 8px 0 0; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 9px; }
+.life-delete-confirm > span { margin-right: auto; }
+@media (max-width: 850px) {
+  .life-layout { grid-template-columns: minmax(0, 760px); gap: 0; }
+  .life-month-rail { position: sticky; z-index: 2; top: 0; flex-direction: row; align-items: center; gap: 7px; overflow-x: auto; margin-bottom: 17px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--border); background: var(--background); }
+  .life-rail-label { flex: 0 0 auto; margin: 0 3px 0 0; }
+  .life-month-link { flex: 0 0 auto; min-height: 27px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); font-size: 9px; }
+  .life-month-dot { display: none; }
+  .life-rail-empty { white-space: nowrap; }
+}
+@media (max-width: 700px) {
+  .life-page { padding-top: 25px; }
+  .life-heading { align-items: center; gap: 12px; margin-bottom: 19px; padding-bottom: 17px; }
+  .life-heading h1 { font-size: 22px; }
+  .life-heading .page-description { font-size: 10px; }
+  .life-heading .heading-action button { min-height: 30px; padding: 0 8px; font-size: 9px; }
+  .life-composer { margin-bottom: 22px; }
+  .life-composer-fields { flex-wrap: wrap; gap: 7px 10px; }
+  .life-composer-footer { align-items: flex-end; }
+  .life-date-field input { width: 137px; }
+  .life-place-field input { width: 64px; }
+  .life-attach-button { padding-right: 3px; padding-left: 3px; }
+  .life-attach-button span { display: none; }
+  .life-draft-photos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .life-record { grid-template-columns: 45px minmax(0, 1fr); gap: 12px; padding: 16px 0 20px; }
+  .life-record-date strong { font-size: 20px; }
+  .life-record-date span, .life-record-date i { font-size: 8px; }
+  .life-record-text { font-size: 11px; }
+  .life-photo img { aspect-ratio: 4 / 3; max-height: 430px; }
+  .life-delete-button { opacity: .75; }
+  .life-delete-confirm { flex-wrap: wrap; }
+}
+
+@media (max-width: 700px) {
+  .life-page { padding: 20px 15px 28px; }
+  .life-heading { align-items: flex-start; }
+  .life-heading > .button,
+  .life-heading > button { min-height: 40px; flex: 0 0 auto; padding: 0 11px; font-size: 11px; }
+  .life-layout { display: block; }
+  .life-month-rail { margin: 0 -15px 14px; padding: 8px 15px; }
+  .life-rail-label { font-size: 9px; }
+  .life-month-link { min-height: 34px; padding: 0 10px; font-size: 10px; }
+  .life-composer { margin: 0 -1px 19px; padding: 12px 0; }
+  .life-composer textarea { min-height: 108px; padding: 10px 0; font-size: 15px; line-height: 1.65; }
+  .life-composer-footer { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 10px; }
+  .life-composer-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .life-date-field,
+  .life-place-field,
+  .life-attach-button { min-width: 0; min-height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
+  .life-place-field { min-width: 0; gap: 6px; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
+  .life-date-field input,
+  .life-place-field input { width: 100%; min-width: 0; height: 38px; font-size: 11px; }
+  .life-date-field input { font-size: 10px; }
+  .life-attach-button { justify-content: center; color: var(--foreground); font: inherit; font-size: 11px; }
+  .life-attach-button span { display: inline; }
+  .life-composer-footer > button { width: 100%; min-height: 42px; }
+  .life-draft-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .life-record { grid-template-columns: 39px minmax(0, 1fr); gap: 10px; }
+  .life-record-date strong { font-size: 19px; }
+  .life-record-date span,
+  .life-record-date i { overflow-wrap: anywhere; }
+  .life-record-meta { min-height: 32px; gap: 7px; font-size: 10px; }
+  .life-delete-button { width: 36px; height: 36px; flex: 0 0 36px; opacity: .8; }
+  .life-record-text { font-size: 14px; line-height: 1.75; }
+  .life-photo { margin-top: 12px; }
+  .life-photo img { aspect-ratio: 4 / 3; max-height: none; }
+  .life-delete-confirm { align-items: stretch; gap: 5px; }
+  .life-delete-confirm > span { width: 100%; margin-bottom: 4px; }
+  .life-delete-confirm > button { min-height: 38px; flex: 1; }
+}
+
+@media (max-width: 700px) {
+  .life-page { padding: 22px 17px 34px; }
+  .life-heading { align-items: center; margin-bottom: 16px; padding-bottom: 15px; }
+  .life-heading .page-eyebrow,
+  .life-heading .page-description { display: none; }
+  .life-heading h1 { font-size: 25px; }
+  .life-heading > button { min-height: 42px; padding: 0 12px; font-size: 11px; }
+  .life-month-rail { top: 0; gap: 7px; margin: 0 -17px 16px; padding: 8px 17px; border-bottom: 1px solid var(--border); background: var(--background); }
+  .life-rail-label { display: none; }
+  .life-month-link { min-height: 36px; padding: 0 11px; border-radius: 18px; font-size: 11px; }
+  .life-month-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .life-month-heading { align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 9px; padding: 0 2px 9px; font-size: 14px; }
+  .life-month-heading small { font-size: 10px; }
+  .life-record { display: flex; flex-direction: column; gap: 7px; margin: 0 0 9px; padding: 11px 12px 13px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+  .life-record-date { display: flex; flex-direction: row; align-items: baseline; gap: 7px; padding: 0; }
+  .life-record-date strong { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .life-record-date span,
+  .life-record-date i { margin: 0; font-size: 10px; }
+  .life-record-body { width: 100%; }
+  .life-record-meta { min-height: 39px; gap: 8px; margin: 0 0 4px; font-size: 10px; }
+  .life-record-meta > span { min-width: 0; }
+  .life-delete-button { width: 40px; height: 40px; flex-basis: 40px; margin-right: -7px; opacity: .72; }
+  .life-record-text { margin: 4px 0 11px; font-size: 15px; line-height: 1.72; }
+  .life-photo { margin: 10px 0 0; border-radius: 6px; }
+  .life-photo img { width: 100%; height: auto; max-height: none; aspect-ratio: auto; object-fit: contain; background: var(--muted); }
+  .life-photo figcaption { min-height: 30px; font-size: 10px; }
+  .life-composer { margin: 0 0 17px; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+  .life-composer-top { margin-bottom: 6px; }
+  .life-composer-top strong { font-size: 12px; }
+  .life-composer textarea { min-height: 112px; padding: 9px 1px 13px; font-size: 16px; line-height: 1.7; }
+  .life-composer-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .life-date-field { grid-column: 1 / -1; }
+  .life-date-field,
+  .life-place-field,
+  .life-attach-button { min-height: 44px; padding: 0 10px; }
+  .life-date-field input,
+  .life-place-field input { height: 42px; font-size: 16px; }
+  .life-date-field input { min-width: 0; }
+  .life-place-field input { width: 100%; }
+  .life-attach-button { justify-content: center; font-size: 11px; }
+  .life-composer-footer { gap: 9px; }
+  .life-composer-footer > button { min-height: 46px; }
+  .life-draft-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .life-empty { min-height: 260px; padding: 24px 10px; }
+  .life-empty h2 { font-size: 16px; }
+  .life-empty p { max-width: 280px; font-size: 12px; line-height: 1.6; }
+  .life-empty > button { min-height: 42px; }
+  .life-load-more > button { min-height: 42px; }
+  .life-load-error { min-height: 100px; flex-wrap: wrap; }
+}

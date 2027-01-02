@@ -34,15 +34,18 @@ func hasChapterContent(content string) bool {
 }
 
 type Server struct {
-	db          *gorm.DB
-	coverDir    string
-	imageDir    string
-	credentials Credentials
-	sessions    *sessionStore
+	db            *gorm.DB
+	coverDir      string
+	noteImageDir  string
+	lifeImageDir  string
+	credentials   Credentials
+	sessions      *sessionStore
+	loginLimiter  *loginRateLimiter
+	secureCookies bool
 }
 
 func New(db *gorm.DB, options ...any) http.Handler {
-	coverDir := filepath.Join("data", "uploads", "covers")
+	coverDir := filepath.Join("data", "uploads", "cover")
 	if len(options) > 0 {
 		if dir, ok := options[0].(string); ok && dir != "" {
 			coverDir = dir
@@ -50,6 +53,7 @@ func New(db *gorm.DB, options ...any) http.Handler {
 	}
 	var webRoot fs.FS
 	var credentials Credentials
+	var serverOptions Options
 	for _, option := range options[1:] {
 		if staticFiles, ok := option.(fs.FS); ok {
 			webRoot = staticFiles
@@ -57,10 +61,18 @@ func New(db *gorm.DB, options ...any) http.Handler {
 		if auth, ok := option.(Credentials); ok {
 			credentials = auth
 		}
+		if configured, ok := option.(Options); ok {
+			serverOptions = configured
+		}
 	}
-	s := &Server{db: db, coverDir: coverDir, imageDir: filepath.Join(filepath.Dir(coverDir), "images"), credentials: credentials, sessions: newSessionStore()}
+	uploadRoot := filepath.Dir(coverDir)
+	s := &Server{db: db, coverDir: coverDir, noteImageDir: filepath.Join(uploadRoot, "note"), lifeImageDir: filepath.Join(uploadRoot, "life"), credentials: credentials, sessions: newSessionStore(), loginLimiter: newLoginRateLimiter(), secureCookies: serverOptions.SecureCookies}
 	r := gin.New()
 	r.Use(gin.Recovery())
+	r.Use(securityHeaders)
+	if err := r.SetTrustedProxies(serverOptions.TrustedProxies); err != nil {
+		panic("invalid trusted proxy configuration: " + err.Error())
+	}
 	r.Use(s.authMiddleware)
 	r.GET("/api/health", s.health)
 	r.POST("/api/auth/login", s.login)
@@ -69,8 +81,15 @@ func New(db *gorm.DB, options ...any) http.Handler {
 	r.POST("/api/uploads/covers", s.uploadCover)
 	r.GET("/api/uploads/covers/:filename", s.getCover)
 	r.DELETE("/api/uploads/covers/:filename", s.deleteCover)
-	r.POST("/api/uploads/images", s.uploadImage)
-	r.GET("/api/uploads/images/:filename", s.getImage)
+	r.POST("/api/uploads/notes", s.uploadNoteImage)
+	r.GET("/api/uploads/notes/:filename", s.getNoteImage)
+	r.DELETE("/api/uploads/notes/:filename", s.deleteNoteImage)
+	r.POST("/api/uploads/life", s.uploadLifeImage)
+	r.GET("/api/uploads/life/:filename", s.getLifeImage)
+	r.DELETE("/api/uploads/life/:filename", s.deleteLifeImage)
+	r.GET("/api/life-records", s.listLifeRecords)
+	r.POST("/api/life-records", s.createLifeRecord)
+	r.DELETE("/api/life-records/:id", s.deleteLifeRecord)
 	r.GET("/api/tags", s.listTags)
 	r.POST("/api/tags", s.ensureTag)
 	r.GET("/api/notes", s.listNotes)
@@ -96,6 +115,15 @@ func New(db *gorm.DB, options ...any) http.Handler {
 	return r
 }
 
+func securityHeaders(c *gin.Context) {
+	header := c.Writer.Header()
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Frame-Options", "DENY")
+	header.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	c.Next()
+}
+
 func (s *Server) health(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) }
 
 func spaHandler(files fs.FS) gin.HandlerFunc {
@@ -106,6 +134,9 @@ func spaHandler(files fs.FS) gin.HandlerFunc {
 		}
 		if _, err := fs.Stat(files, path); err != nil {
 			path = "index.html"
+		}
+		if strings.HasSuffix(path, ".webmanifest") {
+			c.Header("Content-Type", "application/manifest+json")
 		}
 		http.ServeFileFS(c.Writer, c.Request, files, path)
 	}
@@ -416,6 +447,7 @@ type chapterInput struct {
 	Title       string   `json:"title"`
 	ContentHTML string   `json:"content_html"`
 	Tags        []string `json:"tags"`
+	ParentID    *uint    `json:"parent_id"`
 }
 
 func (s *Server) createChapter(c *gin.Context) {
@@ -444,7 +476,11 @@ func (s *Server) createChapter(c *gin.Context) {
 		badRequest(c, "chapter content is required")
 		return
 	}
-	chapter := model.Chapter{BookID: id, Title: strings.TrimSpace(input.Title), ContentHTML: content, Tags: cleanTags(input.Tags)}
+	if !validChapterParent(s.db, id, 0, input.ParentID) {
+		badRequest(c, "parent chapter must belong to this book")
+		return
+	}
+	chapter := model.Chapter{BookID: id, ParentID: input.ParentID, Title: strings.TrimSpace(input.Title), ContentHTML: content, Tags: cleanTags(input.Tags)}
 	if err := ensureTags(s.db, chapter.Tags); err != nil {
 		fail(c, err)
 		return
@@ -488,7 +524,11 @@ func (s *Server) updateChapter(c *gin.Context) {
 		badRequest(c, "chapter content is required")
 		return
 	}
-	chapter.Title, chapter.ContentHTML, chapter.Tags = strings.TrimSpace(input.Title), content, cleanTags(input.Tags)
+	if !validChapterParent(s.db, chapter.BookID, chapter.ID, input.ParentID) {
+		badRequest(c, "parent chapter must belong to this book and cannot create a cycle")
+		return
+	}
+	chapter.ParentID, chapter.Title, chapter.ContentHTML, chapter.Tags = input.ParentID, strings.TrimSpace(input.Title), content, cleanTags(input.Tags)
 	if err := ensureTags(s.db, chapter.Tags); err != nil {
 		fail(c, err)
 		return
@@ -506,11 +546,49 @@ func (s *Server) deleteChapter(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := s.db.Delete(&chapter).Error; err != nil {
+	ids := chapterSubtreeIDs(s.db, chapter.BookID, chapter.ID)
+	if err := s.db.Where("id IN ?", ids).Delete(&model.Chapter{}).Error; err != nil {
 		fail(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func validChapterParent(db *gorm.DB, bookID, chapterID uint, parentID *uint) bool {
+	if parentID == nil {
+		return true
+	}
+	if *parentID == chapterID {
+		return false
+	}
+	seen := map[uint]bool{}
+	cursor := *parentID
+	for {
+		if cursor == chapterID || seen[cursor] {
+			return false
+		}
+		seen[cursor] = true
+		var parent model.Chapter
+		if err := db.Select("id", "book_id", "parent_id").Where("book_id = ? AND id = ?", bookID, cursor).First(&parent).Error; err != nil {
+			return false
+		}
+		if parent.ParentID == nil {
+			return true
+		}
+		cursor = *parent.ParentID
+	}
+}
+
+func chapterSubtreeIDs(db *gorm.DB, bookID, rootID uint) []uint {
+	ids := []uint{rootID}
+	for index := 0; index < len(ids); index++ {
+		var children []uint
+		if err := db.Model(&model.Chapter{}).Where("book_id = ? AND parent_id = ?", bookID, ids[index]).Pluck("id", &children).Error; err != nil {
+			return []uint{rootID}
+		}
+		ids = append(ids, children...)
+	}
+	return ids
 }
 
 func (s *Server) findChapter(c *gin.Context) (model.Chapter, bool) {
@@ -531,10 +609,11 @@ func (s *Server) findChapter(c *gin.Context) (model.Chapter, bool) {
 }
 
 type transfer struct {
-	App     string       `json:"app"`
-	Version int          `json:"version"`
-	Notes   []noteInput  `json:"notes"`
-	Books   []importBook `json:"books"`
+	App         string            `json:"app"`
+	Version     int               `json:"version"`
+	Notes       []noteInput       `json:"notes"`
+	Books       []importBook      `json:"books"`
+	LifeRecords []lifeRecordInput `json:"life_records,omitempty"`
 }
 type importBook struct {
 	ID          json.RawMessage `json:"id,omitempty"`
@@ -547,11 +626,31 @@ type importBook struct {
 }
 type importChapter struct {
 	ID          json.RawMessage `json:"id,omitempty"`
+	ParentID    json.RawMessage `json:"parentId,omitempty"`
+	ParentIDAPI json.RawMessage `json:"parent_id,omitempty"`
 	Title       string          `json:"title"`
 	ContentHTML string          `json:"content_html"`
 	Body        string          `json:"body"`
 	Tags        []string        `json:"tags"`
 	UpdatedAt   string          `json:"updatedAt,omitempty"`
+}
+
+func rawParentID(id *uint) json.RawMessage {
+	if id == nil {
+		return nil
+	}
+	return json.RawMessage(strconv.FormatUint(uint64(*id), 10))
+}
+
+func importReference(raw json.RawMessage) string {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return value
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 func (s *Server) exportData(c *gin.Context) {
@@ -578,9 +677,17 @@ func (s *Server) exportData(c *gin.Context) {
 	for _, book := range books {
 		item := importBook{Title: book.Title, Description: book.Description, Cover: book.Cover, Tags: book.Tags}
 		for _, ch := range book.Chapters {
-			item.Chapters = append(item.Chapters, importChapter{Title: ch.Title, ContentHTML: ch.ContentHTML, Tags: ch.Tags})
+			item.Chapters = append(item.Chapters, importChapter{ID: json.RawMessage(strconv.FormatUint(uint64(ch.ID), 10)), ParentID: rawParentID(ch.ParentID), Title: ch.Title, ContentHTML: ch.ContentHTML, Tags: ch.Tags})
 		}
 		payload.Books = append(payload.Books, item)
+	}
+	var lifeRecords []model.LifeRecord
+	if err := s.db.Order("occurred_at desc").Order("id desc").Find(&lifeRecords).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	for _, record := range lifeRecords {
+		payload.LifeRecords = append(payload.LifeRecords, lifeRecordInput{Text: record.Text, Place: record.Place, OccurredAt: record.OccurredAt, Photos: record.Photos})
 	}
 	c.JSON(http.StatusOK, payload)
 }
@@ -590,7 +697,7 @@ func (s *Server) importData(c *gin.Context) {
 	if !decode(c, &payload) {
 		return
 	}
-	if len(payload.Notes) > 10000 || len(payload.Books) > 1000 {
+	if len(payload.Notes) > 10000 || len(payload.Books) > 1000 || len(payload.LifeRecords) > 100000 {
 		badRequest(c, "import exceeds item limits")
 		return
 	}
@@ -632,10 +739,35 @@ func (s *Server) importData(c *gin.Context) {
 			}
 		}
 	}
+	for _, record := range payload.LifeRecords {
+		if strings.TrimSpace(record.Text) == "" && len(record.Photos) == 0 {
+			badRequest(c, "imported life record text or photos are required")
+			return
+		}
+		if record.OccurredAt.IsZero() || len([]rune(record.Text)) > maxLifeTextLength || len([]rune(record.Place)) > 200 || len(record.Photos) > maxLifePhotos {
+			badRequest(c, "imported life record is invalid")
+			return
+		}
+		for _, photo := range record.Photos {
+			if !s.validLifePhoto(photo) {
+				badRequest(c, "imported life record photo is unavailable or invalid")
+				return
+			}
+		}
+	}
 	var oldCovers []string
 	if err := s.db.Model(&model.Book{}).Pluck("cover", &oldCovers).Error; err != nil {
 		fail(c, err)
 		return
+	}
+	var oldLifePhotos []string
+	var oldLifeRecords []model.LifeRecord
+	if err := s.db.Find(&oldLifeRecords).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	for _, record := range oldLifeRecords {
+		oldLifePhotos = append(oldLifePhotos, record.Photos...)
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&model.Chapter{}).Error; err != nil {
@@ -645,6 +777,9 @@ func (s *Server) importData(c *gin.Context) {
 			return err
 		}
 		if err := tx.Where("1 = 1").Delete(&model.Note{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("1 = 1").Delete(&model.LifeRecord{}).Error; err != nil {
 			return err
 		}
 		for _, n := range payload.Notes {
@@ -665,6 +800,7 @@ func (s *Server) importData(c *gin.Context) {
 			if err := tx.Create(&book).Error; err != nil {
 				return err
 			}
+			chapterIDs := make(map[string]uint, len(b.Chapters))
 			for _, ch := range b.Chapters {
 				content := ch.ContentHTML
 				if content == "" {
@@ -678,6 +814,33 @@ func (s *Server) importData(c *gin.Context) {
 				if err := tx.Create(&chapter).Error; err != nil {
 					return err
 				}
+				if key := importReference(ch.ID); key != "" {
+					chapterIDs[key] = chapter.ID
+				}
+			}
+			for _, ch := range b.Chapters {
+				parentRef := ch.ParentID
+				if len(parentRef) == 0 || string(parentRef) == "null" {
+					parentRef = ch.ParentIDAPI
+				}
+				key := importReference(parentRef)
+				if key == "" {
+					continue
+				}
+				chapterID, hasChapter := chapterIDs[importReference(ch.ID)]
+				parentID, hasParent := chapterIDs[key]
+				if !hasChapter || !hasParent || !validChapterParent(tx, book.ID, chapterID, &parentID) {
+					return errors.New("imported chapter parent is invalid")
+				}
+				if err := tx.Model(&model.Chapter{}).Where("id = ?", chapterID).Update("parent_id", parentID).Error; err != nil {
+					return err
+				}
+			}
+		}
+		for _, input := range payload.LifeRecords {
+			record := model.LifeRecord{Text: strings.TrimSpace(input.Text), Place: strings.TrimSpace(input.Place), OccurredAt: input.OccurredAt.UTC(), Photos: append([]string{}, input.Photos...)}
+			if err := tx.Create(&record).Error; err != nil {
+				return err
 			}
 		}
 		return nil
@@ -688,6 +851,9 @@ func (s *Server) importData(c *gin.Context) {
 	}
 	for _, cover := range oldCovers {
 		s.removeCoverIfUnused(cover)
+	}
+	for _, photo := range oldLifePhotos {
+		s.removeImageIfUnused(photo)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "imported"})
 }

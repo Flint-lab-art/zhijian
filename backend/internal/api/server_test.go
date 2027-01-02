@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/gin-gonic/gin"
 	"zhijian/backend/internal/database"
 	"zhijian/backend/internal/model"
 )
@@ -21,6 +23,18 @@ import (
 func testServer(t *testing.T) http.Handler {
 	handler, _ := testServerWithCoverDir(t)
 	return handler
+}
+
+func TestSpaHandlerUsesManifestContentType(t *testing.T) {
+	router := gin.New()
+	router.NoRoute(spaHandler(fstest.MapFS{
+		"manifest.webmanifest": &fstest.MapFile{Data: []byte(`{"name":"知笺"}`)},
+	}))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "application/manifest+json" {
+		t.Fatalf("unexpected web manifest response: status=%d content-type=%q", recorder.Code, recorder.Header().Get("Content-Type"))
+	}
 }
 
 func testServerWithCoverDir(t *testing.T) (http.Handler, string) {
@@ -35,12 +49,12 @@ func testServerWithCoverDir(t *testing.T) (http.Handler, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	raw := New(db, filepath.Join(dir, "uploads", "covers"), Credentials{Username: "test-user", Password: "test-password"})
+	raw := New(db, filepath.Join(dir, "uploads", "cover"), Credentials{Username: "test-user", Password: "test-password"})
 	login := request(t, raw, http.MethodPost, "/api/auth/login", `{"username":"test-user","password":"test-password"}`)
 	if login.Code != http.StatusOK || len(login.Result().Cookies()) != 1 {
 		t.Fatalf("initialize authenticated test handler: %d %s", login.Code, login.Body)
 	}
-	return authenticatedTestHandler{handler: raw, cookie: login.Result().Cookies()[0]}, filepath.Join(dir, "uploads", "covers")
+	return authenticatedTestHandler{handler: raw, cookie: login.Result().Cookies()[0]}, filepath.Join(dir, "uploads", "cover")
 }
 
 type authenticatedTestHandler struct {
@@ -93,7 +107,7 @@ func uploadMultipartRequest(t *testing.T, h http.Handler, path, filename string,
 func TestInlineImageUploadReadLifecycle(t *testing.T) {
 	h, coverDir := testServerWithCoverDir(t)
 	imageData := newPNG(t)
-	result := uploadMultipartRequest(t, h, "/api/uploads/images", "pasted.png", imageData)
+	result := uploadMultipartRequest(t, h, "/api/uploads/notes", "pasted.png", imageData)
 	if result.Code != http.StatusCreated {
 		t.Fatalf("upload image: %d %s", result.Code, result.Body)
 	}
@@ -101,17 +115,17 @@ func TestInlineImageUploadReadLifecycle(t *testing.T) {
 	if err := json.Unmarshal(result.Body.Bytes(), &uploaded); err != nil {
 		t.Fatal(err)
 	}
-	if uploaded.ContentType != "image/png" || uploaded.Size != int64(len(imageData)) || !strings.HasPrefix(uploaded.URL, "/api/uploads/images/image-") {
+	if uploaded.ContentType != "image/png" || uploaded.Size != int64(len(imageData)) || !strings.HasPrefix(uploaded.URL, "/api/uploads/notes/image-") {
 		t.Fatalf("unexpected upload response: %+v", uploaded)
 	}
 	served := request(t, h, http.MethodGet, uploaded.URL, "")
 	if served.Code != http.StatusOK || served.Header().Get("Content-Type") != "image/png" || served.Header().Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(served.Body.Bytes(), imageData) {
 		t.Fatalf("read image: %d %s", served.Code, served.Body)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(coverDir), "images", filepath.Base(uploaded.URL))); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(coverDir), "note", filepath.Base(uploaded.URL))); err != nil {
 		t.Fatalf("image was not persisted: %v", err)
 	}
-	invalid := uploadMultipartRequest(t, h, "/api/uploads/images", "not-image.txt", []byte("not an image"))
+	invalid := uploadMultipartRequest(t, h, "/api/uploads/notes", "not-image.txt", []byte("not an image"))
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid image accepted: %d %s", invalid.Code, invalid.Body)
 	}
@@ -197,7 +211,7 @@ func TestAuthenticationProtectsAPIAndSupportsLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	h := New(db, filepath.Join(dir, "covers"), Credentials{Username: "reader", Password: "correct horse"})
+	h := New(db, filepath.Join(dir, "covers"), Credentials{Username: "reader", Password: "correct horse"}, Options{SecureCookies: true})
 
 	noSession := request(t, h, http.MethodGet, "/api/auth/session", "")
 	if noSession.Code != http.StatusOK || !strings.Contains(noSession.Body.String(), `"authenticated":false`) {
@@ -205,6 +219,9 @@ func TestAuthenticationProtectsAPIAndSupportsLogout(t *testing.T) {
 	}
 	if got := request(t, h, http.MethodGet, "/api/notes", ""); got.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated API request: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodGet, "/api/life-records", ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated life record request: %d %s", got.Code, got.Body)
 	}
 	bad := request(t, h, http.MethodPost, "/api/auth/login", `{"username":"reader","password":"wrong"}`)
 	if bad.Code != http.StatusUnauthorized || bad.Header().Get("Set-Cookie") != "" {
@@ -215,7 +232,7 @@ func TestAuthenticationProtectsAPIAndSupportsLogout(t *testing.T) {
 		t.Fatalf("valid login: %d %s", login.Code, login.Body)
 	}
 	cookie := login.Result().Cookies()[0]
-	if cookie.Name != sessionCookieName || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+	if cookie.Name != sessionCookieName || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("session cookie missing security attributes: %+v", cookie)
 	}
 	checkSession := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
@@ -243,6 +260,144 @@ func TestAuthenticationProtectsAPIAndSupportsLogout(t *testing.T) {
 	h.ServeHTTP(callAfterLogout, call)
 	if callAfterLogout.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked session should be rejected: %d %s", callAfterLogout.Code, callAfterLogout.Body)
+	}
+}
+
+func TestLoginRateLimitAndSecurityHeaders(t *testing.T) {
+	dir := t.TempDir()
+	db, err := database.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	h := New(db, filepath.Join(dir, "covers"), Credentials{Username: "reader", Password: "correct horse"})
+
+	for i := 0; i < loginFailureLimit; i++ {
+		bad := request(t, h, http.MethodPost, "/api/auth/login", `{"username":"reader","password":"wrong"}`)
+		if bad.Code != http.StatusUnauthorized {
+			t.Fatalf("failure %d: %d %s", i+1, bad.Code, bad.Body)
+		}
+	}
+	limited := request(t, h, http.MethodPost, "/api/auth/login", `{"username":"reader","password":"correct horse"}`)
+	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected rate limited response: %d %s", limited.Code, limited.Body)
+	}
+	if limited.Header().Get("X-Content-Type-Options") != "nosniff" || limited.Header().Get("X-Frame-Options") != "DENY" || limited.Header().Get("Referrer-Policy") == "" {
+		t.Fatalf("security headers missing: %+v", limited.Header())
+	}
+
+	otherClient := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"reader","password":"correct horse"}`))
+	otherClient.RemoteAddr = "192.0.2.55:1234"
+	otherClient.Header.Set("X-Forwarded-For", "198.51.100.7")
+	otherClient.Header.Set("Content-Type", "application/json")
+	otherResult := httptest.NewRecorder()
+	h.ServeHTTP(otherResult, otherClient)
+	if otherResult.Code != http.StatusOK {
+		t.Fatalf("rate limit should be isolated by TCP peer, ignoring untrusted forwarding headers: %d %s", otherResult.Code, otherResult.Body)
+	}
+}
+
+func TestLifeRecordsCursorPaginationAndValidation(t *testing.T) {
+	h := testServer(t)
+	createdAt := "2026-12-30T10:00:00Z"
+	for _, text := range []string{"first", "second", "third"} {
+		body := `{"text":"` + text + `","place":"home","occurred_at":"` + createdAt + `","photos":[]}`
+		created := request(t, h, http.MethodPost, "/api/life-records", body)
+		if created.Code != http.StatusCreated {
+			t.Fatalf("create %q: %d %s", text, created.Code, created.Body)
+		}
+	}
+	first := request(t, h, http.MethodGet, "/api/life-records?limit=2", "")
+	var page lifeRecordsPage
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if first.Code != http.StatusOK || len(page.Items) != 2 || page.Items[0].Text != "third" || page.Items[1].Text != "second" || page.NextCursor == "" {
+		t.Fatalf("unexpected first page: %d %+v %s", first.Code, page, first.Body)
+	}
+	second := request(t, h, http.MethodGet, "/api/life-records?limit=2&cursor="+page.NextCursor, "")
+	var next lifeRecordsPage
+	if err := json.Unmarshal(second.Body.Bytes(), &next); err != nil {
+		t.Fatal(err)
+	}
+	if second.Code != http.StatusOK || len(next.Items) != 1 || next.Items[0].Text != "first" || next.NextCursor != "" {
+		t.Fatalf("unexpected next page: %d %+v %s", second.Code, next, second.Body)
+	}
+
+	if got := request(t, h, http.MethodPost, "/api/life-records", `{"text":"  ","occurred_at":"2026-12-30T10:00:00Z","photos":[]}`); got.Code != http.StatusBadRequest {
+		t.Fatalf("empty record accepted: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodGet, "/api/life-records?cursor=bad", ""); got.Code != http.StatusBadRequest {
+		t.Fatalf("invalid cursor accepted: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodGet, "/api/life-records?limit=51", ""); got.Code != http.StatusBadRequest {
+		t.Fatalf("invalid limit accepted: %d %s", got.Code, got.Body)
+	}
+}
+
+func TestLifeRecordImageReferencesAndDeletionCleanup(t *testing.T) {
+	h, coverDir := testServerWithCoverDir(t)
+	uploaded := uploadMultipartRequest(t, h, "/api/uploads/life", "memory.png", newPNG(t))
+	if uploaded.Code != http.StatusCreated {
+		t.Fatalf("upload image: %d %s", uploaded.Code, uploaded.Body)
+	}
+	var photo coverUploadResponse
+	if err := json.Unmarshal(uploaded.Body.Bytes(), &photo); err != nil {
+		t.Fatal(err)
+	}
+	imagePath := filepath.Join(filepath.Dir(coverDir), "life", filepath.Base(photo.URL))
+	create := func(text string) model.LifeRecord {
+		t.Helper()
+		body := `{"text":"` + text + `","occurred_at":"2026-12-30T10:00:00Z","photos":["` + photo.URL + `"]}`
+		response := request(t, h, http.MethodPost, "/api/life-records", body)
+		var record model.LifeRecord
+		if err := json.Unmarshal(response.Body.Bytes(), &record); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusCreated {
+			t.Fatalf("create record: %d %s", response.Code, response.Body)
+		}
+		return record
+	}
+	first, second := create("first"), create("second")
+	if got := request(t, h, http.MethodDelete, photo.URL, ""); got.Code != http.StatusConflict {
+		t.Fatalf("referenced image deleted: %d %s", got.Code, got.Body)
+	}
+	if got := request(t, h, http.MethodDelete, "/api/life-records/"+itoa(first.ID), ""); got.Code != http.StatusNoContent {
+		t.Fatalf("delete first record: %d %s", got.Code, got.Body)
+	}
+	if _, err := os.Stat(imagePath); err != nil {
+		t.Fatalf("image shared with another record was removed: %v", err)
+	}
+	if got := request(t, h, http.MethodDelete, "/api/life-records/"+itoa(second.ID), ""); got.Code != http.StatusNoContent {
+		t.Fatalf("delete second record: %d %s", got.Code, got.Body)
+	}
+	if _, err := os.Stat(imagePath); !os.IsNotExist(err) {
+		t.Fatalf("unreferenced image was retained: %v", err)
+	}
+	if got := request(t, h, http.MethodGet, photo.URL, ""); got.Code != http.StatusNotFound {
+		t.Fatalf("deleted image still served: %d", got.Code)
+	}
+}
+
+func TestLifeRecordsImportAndExport(t *testing.T) {
+	h := testServer(t)
+	body := `{"app":"zhijian","version":1,"notes":[],"books":[],"life_records":[{"text":"walk","place":"river","occurred_at":"2026-12-30T10:00:00Z","photos":[]}]}`
+	imported := request(t, h, http.MethodPost, "/api/import", body)
+	if imported.Code != http.StatusOK {
+		t.Fatalf("import life record: %d %s", imported.Code, imported.Body)
+	}
+	exported := request(t, h, http.MethodGet, "/api/export", "")
+	var payload transfer
+	if err := json.Unmarshal(exported.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if exported.Code != http.StatusOK || len(payload.LifeRecords) != 1 || payload.LifeRecords[0].Text != "walk" || payload.LifeRecords[0].Place != "river" {
+		t.Fatalf("life record missing from export: %d %+v %s", exported.Code, payload.LifeRecords, exported.Body)
 	}
 }
 
@@ -366,6 +521,22 @@ func TestBookAndChapterLifecycleSanitizesHTML(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &chapter); err != nil {
 		t.Fatal(err)
 	}
+	child := request(t, h, http.MethodPost, bookPath+"/chapters", `{"title":"Nested","content_html":"<p>child</p>","parent_id":`+itoa(chapter.ID)+`}`)
+	if child.Code != http.StatusCreated || !strings.Contains(child.Body.String(), `"parent_id":`+itoa(chapter.ID)) {
+		t.Fatalf("create nested chapter: %d %s", child.Code, child.Body)
+	}
+	var childChapter model.Chapter
+	if err := json.Unmarshal(child.Body.Bytes(), &childChapter); err != nil {
+		t.Fatal(err)
+	}
+	cycle := request(t, h, http.MethodPut, bookPath+"/chapters/"+itoa(chapter.ID), `{"title":"Start","content_html":"<p>Welcome</p>","parent_id":`+itoa(childChapter.ID)+`}`)
+	if cycle.Code != http.StatusBadRequest {
+		t.Fatalf("cyclic chapter hierarchy accepted: %d %s", cycle.Code, cycle.Body)
+	}
+	invalidParent := request(t, h, http.MethodPost, bookPath+"/chapters", `{"title":"Invalid","content_html":"<p>child</p>","parent_id":999}`)
+	if invalidParent.Code != http.StatusBadRequest {
+		t.Fatalf("chapter with unknown parent accepted: %d %s", invalidParent.Code, invalidParent.Body)
+	}
 	blankUpdate := request(t, h, http.MethodPut, bookPath+"/chapters/"+itoa(chapter.ID), `{"title":"Revised","content_html":"<p>&nbsp;</p>"}`)
 	if blankUpdate.Code != http.StatusBadRequest {
 		t.Fatalf("blank chapter update accepted: %d %s", blankUpdate.Code, blankUpdate.Body)
@@ -391,6 +562,10 @@ func TestBookAndChapterLifecycleSanitizesHTML(t *testing.T) {
 	if got := request(t, h, http.MethodDelete, bookPath+"/chapters/"+itoa(chapter.ID), ""); got.Code != http.StatusNoContent {
 		t.Fatalf("delete chapter: %d", got.Code)
 	}
+	remaining := request(t, h, http.MethodGet, bookPath+"/chapters", "")
+	if remaining.Code != http.StatusOK || strings.Contains(remaining.Body.String(), "Nested") {
+		t.Fatalf("deleting parent chapter should remove its children: %d %s", remaining.Code, remaining.Body)
+	}
 	if got := request(t, h, http.MethodDelete, bookPath, ""); got.Code != http.StatusNoContent {
 		t.Fatalf("delete book: %d %s", got.Code, got.Body)
 	}
@@ -401,7 +576,7 @@ func TestBookAndChapterLifecycleSanitizesHTML(t *testing.T) {
 
 func TestImportExportAndTransactionalValidation(t *testing.T) {
 	h := testServer(t)
-	input := `{"app":"zhijian","version":1,"notes":[{"id":"n1","title":"Note","body":"text","tags":["x"],"updatedAt":"yesterday"}],"books":[{"id":"b1","title":"Book","updatedAt":"yesterday","chapters":[{"id":"c1","title":"Chapter","body":"<p>ok</p><script>bad()</script>","updatedAt":"yesterday"}]}]}`
+	input := `{"app":"zhijian","version":1,"notes":[{"id":"n1","title":"Note","body":"text","tags":["x"],"updatedAt":"yesterday"}],"books":[{"id":"b1","title":"Book","updatedAt":"yesterday","chapters":[{"id":"c1","title":"Chapter","body":"<p>ok</p><script>bad()</script>","updatedAt":"yesterday"},{"id":"c2","parentId":"c1","title":"Child chapter","body":"<p>nested</p>"}]}]}`
 	if got := request(t, h, http.MethodPost, "/api/import", input); got.Code != http.StatusOK {
 		t.Fatalf("import: %d %s", got.Code, got.Body)
 	}
@@ -409,14 +584,16 @@ func TestImportExportAndTransactionalValidation(t *testing.T) {
 	var payload struct {
 		Books []struct {
 			Chapters []struct {
+				ID          uint   `json:"id"`
 				ContentHTML string `json:"content_html"`
+				ParentID    *uint  `json:"parentId"`
 			} `json:"chapters"`
 		} `json:"books"`
 	}
 	if err := json.Unmarshal(exported.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if exported.Code != http.StatusOK || len(payload.Books) != 1 || len(payload.Books[0].Chapters) != 1 || payload.Books[0].Chapters[0].ContentHTML != "<p>ok</p>" || strings.Contains(exported.Body.String(), "<script") {
+	if exported.Code != http.StatusOK || len(payload.Books) != 1 || len(payload.Books[0].Chapters) != 2 || payload.Books[0].Chapters[0].ContentHTML != "<p>ok</p>" || payload.Books[0].Chapters[1].ParentID == nil || *payload.Books[0].Chapters[1].ParentID != payload.Books[0].Chapters[0].ID || strings.Contains(exported.Body.String(), "<script") {
 		t.Fatalf("export: %d decoded=%+v body=%s", exported.Code, payload, exported.Body)
 	}
 	if got := request(t, h, http.MethodPost, "/api/import", `{"notes":[],"books":[{"title":""}]}`); got.Code != http.StatusBadRequest {

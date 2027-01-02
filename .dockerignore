@@ -1,0 +1,25 @@
+# 本地构建产物，避免混进构建上下文
+frontend/node_modules
+frontend/dist
+backend/cmd/server/web
+dist
+*.tar
+
+# 本地凭据、内容库和导入源文件
+.env
+.env.*
+!.env.example
+data
+backend/data
+books
+
+# 版本控制与编辑器
+.git
+.gitignore
+.idea
+.vscode
+
+# 文档与无关文件
+*.md
+Dockerfile
+.dockerignore

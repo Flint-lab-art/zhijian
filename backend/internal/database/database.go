@@ -27,7 +27,7 @@ func Open(path string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite database: %w", err)
 	}
-	if err := db.AutoMigrate(&model.Note{}, &model.Book{}, &model.Chapter{}, &model.Tag{}); err != nil {
+	if err := db.AutoMigrate(&model.Note{}, &model.Book{}, &model.Chapter{}, &model.LifeRecord{}, &model.Tag{}); err != nil {
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
 	if err := backfillTags(db); err != nil {

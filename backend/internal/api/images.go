@@ -10,13 +10,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"zhijian/backend/internal/model"
 )
 
 const maxInlineImageBytes int64 = 10 << 20
 
-func (s *Server) uploadImage(c *gin.Context) {
+func (s *Server) uploadNoteImage(c *gin.Context) {
+	s.uploadImage(c, s.noteImageDir, "/api/uploads/notes/")
+}
+func (s *Server) uploadLifeImage(c *gin.Context) {
+	s.uploadImage(c, s.lifeImageDir, "/api/uploads/life/")
+}
+
+func (s *Server) uploadImage(c *gin.Context, dir, prefix string) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxInlineImageBytes+(1<<20))
 	if err := c.Request.ParseMultipartForm(maxInlineImageBytes); err != nil {
 		var maxBytesErr *http.MaxBytesError
@@ -55,31 +65,34 @@ func (s *Server) uploadImage(c *gin.Context) {
 		badRequest(c, "image must be JPG, PNG, or WebP")
 		return
 	}
-	if err := os.MkdirAll(s.imageDir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		fail(c, err)
 		return
 	}
-	filename, err := writeInlineImage(s.imageDir, data, extension)
+	filename, err := writeInlineImage(dir, data, extension)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, coverUploadResponse{
-		URL:         inlineImageURL(filename),
+		URL:         prefix + filename,
 		FileName:    header.Filename,
 		ContentType: contentType,
 		Size:        int64(len(data)),
 	})
 }
 
-func (s *Server) getImage(c *gin.Context) {
+func (s *Server) getNoteImage(c *gin.Context) { s.getImage(c, s.noteImageDir) }
+func (s *Server) getLifeImage(c *gin.Context) { s.getImage(c, s.lifeImageDir) }
+
+func (s *Server) getImage(c *gin.Context, dir string) {
 	filename := c.Param("filename")
 	contentType, ok := inlineImageContentType(filename)
 	if !ok {
 		missing(c)
 		return
 	}
-	path := filepath.Join(s.imageDir, filename)
+	path := filepath.Join(dir, filename)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		missing(c)
 		return
@@ -156,4 +169,107 @@ func inlineImageContentType(filename string) (string, bool) {
 	}
 }
 
-func inlineImageURL(filename string) string { return "/api/uploads/images/" + filename }
+func inlineImageURL(prefix, filename string) string { return prefix + filename }
+
+// CleanupUnusedImages removes supported image files only after they have aged
+// past the grace period and no persisted content references them.
+func CleanupUnusedImages(db *gorm.DB, imageDirs map[string]string, gracePeriod time.Duration) (int, error) {
+	cutoff := time.Now().Add(-gracePeriod)
+	removed := 0
+	for prefix, imageDir := range imageDirs {
+		entries, err := os.ReadDir(imageDir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return removed, fmt.Errorf("read image directory %q: %w", imageDir, err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			filename := entry.Name()
+			if _, ok := inlineImageContentType(filename); !ok {
+				continue
+			}
+			path := filepath.Join(imageDir, filename)
+			info, err := entry.Info()
+			if err != nil {
+				return removed, fmt.Errorf("inspect image %q: %w", filename, err)
+			}
+			if !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+				continue
+			}
+			referenced, err := imageIsReferenced(db, inlineImageURL(prefix, filename))
+			if err != nil {
+				return removed, fmt.Errorf("check image %q references: %w", filename, err)
+			}
+			if referenced {
+				continue
+			}
+			if err := os.Remove(path); err != nil {
+				return removed, fmt.Errorf("remove unused image %q: %w", filename, err)
+			}
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+func (s *Server) deleteNoteImage(c *gin.Context) {
+	s.deleteImage(c, s.noteImageDir, "/api/uploads/notes/")
+}
+func (s *Server) deleteLifeImage(c *gin.Context) {
+	s.deleteImage(c, s.lifeImageDir, "/api/uploads/life/")
+}
+
+func (s *Server) deleteImage(c *gin.Context, dir, prefix string) {
+	filename := c.Param("filename")
+	if _, ok := inlineImageContentType(filename); !ok {
+		missing(c)
+		return
+	}
+	path := filepath.Join(dir, filename)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		missing(c)
+		return
+	}
+	imageURL := prefix + filename
+	referenced, err := imageIsReferenced(s.db, imageURL)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if referenced {
+		c.JSON(http.StatusConflict, gin.H{"error": "image is still referenced"})
+		return
+	}
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			missing(c)
+			return
+		}
+		fail(c, fmt.Errorf("remove image: %w", err))
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func imageIsReferenced(db *gorm.DB, imageURL string) (bool, error) {
+	pattern := "%" + imageURL + "%"
+	checks := []struct {
+		model any
+		field string
+	}{{&model.Note{}, "body"}, {&model.Chapter{}, "content_html"}, {&model.LifeRecord{}, "photos"}}
+	for _, item := range checks {
+		var count int64
+		if err := db.Model(item.model).Where(item.field+" LIKE ?", pattern).Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}

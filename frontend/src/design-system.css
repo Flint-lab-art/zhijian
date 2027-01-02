@@ -1,0 +1,859 @@
+:root {
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --control-height: 36px;
+  --control-height-sm: 32px;
+}
+
+button,
+input,
+textarea,
+select {
+  accent-color: var(--primary);
+}
+
+button[data-slot="button"] {
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+button[data-slot="button"][data-size="default"] {
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding-inline: 14px;
+}
+
+button[data-slot="button"][data-size="lg"] {
+  min-height: 40px;
+  height: 40px;
+  padding-inline: 16px;
+}
+
+button[data-slot="button"][data-size="sm"] {
+  min-height: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding-inline: 12px;
+  font-size: 12px;
+}
+
+button[data-slot="button"][data-size="xs"] {
+  min-height: 28px;
+  height: 28px;
+  padding-inline: 9px;
+  font-size: 11px;
+}
+
+button[data-slot="button"][data-size="icon"] {
+  width: var(--control-height);
+  min-width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+}
+
+button[data-slot="button"][data-size="icon-sm"] {
+  width: var(--control-height-sm);
+  min-width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+}
+
+button[data-slot="button"][data-size="icon-xs"] {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+button[data-slot="button"][data-size="icon-lg"] {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0;
+}
+
+button[data-slot="button"][data-variant="default"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+button[data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+}
+
+button[data-slot="button"][data-variant="outline"] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+button[data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+button[data-slot="button"][data-variant="secondary"] {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+}
+
+button[data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.page-heading .heading-action > button[data-slot="button"],
+.life-heading > button[data-slot="button"] {
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding-inline: 14px;
+  font-size: 13px;
+}
+
+.page-heading .heading-action > button[data-slot="button"][data-variant="outline"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.page-heading .heading-action > button[data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+  border-color: color-mix(in srgb, var(--primary) 90%, var(--foreground));
+  color: var(--primary-foreground);
+}
+
+.global-search-trigger,
+.app-shell .inline-search,
+.app-shell .search-box-large {
+  min-height: var(--control-height);
+  height: var(--control-height);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.text-field,
+.book-create-field > input,
+.book-create-field > textarea,
+.book-create-tags,
+.tag-input-form {
+  border-color: var(--border-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--surface);
+}
+
+.login-form .login-submit[data-slot="button"] {
+  height: var(--control-height) !important;
+  border-radius: var(--radius-control) !important;
+  font-size: 13px !important;
+}
+
+.text-field,
+.book-create-field > input {
+  min-height: 40px;
+  height: 40px;
+  padding-inline: 12px;
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.book-create-field > textarea {
+  padding: 11px 12px;
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.text-field:focus,
+.book-create-field > input:focus,
+.book-create-field > textarea:focus,
+.book-create-tags:focus-within,
+.tag-input-form:focus-within,
+.inline-search:focus-within,
+.search-box-large:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 17%, transparent);
+}
+
+.inline-search input,
+.search-box-large input,
+.book-create-tags > input,
+.tag-input-form input {
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+.overview-strip,
+.memo-row,
+.book-card,
+.editor-paper,
+.book-cover-editor,
+.app-dialog-popup,
+.command-dialog,
+.mobile-create-sheet,
+.life-photo,
+.tag-index,
+.tag-detail,
+.chapter-row {
+  border-radius: var(--radius-control);
+}
+
+.empty-icon,
+.overview-icon,
+.timeline-marker,
+.note-type-icon,
+.tag-color,
+.book-cover-preview,
+.life-composer-mark {
+  border-radius: var(--radius-control);
+}
+
+.nav-item {
+  min-height: 36px;
+  border-radius: var(--radius-control);
+}
+
+.tag-chip,
+.book-create-tag {
+  border-color: color-mix(in srgb, var(--primary) 18%, var(--border));
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dark .mobile-create-option-icon.note,
+.mobile-create-option-icon.note,
+.dark .life-composer-mark,
+.life-composer-mark {
+  border-color: transparent;
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.dark .mobile-create-option-icon.life,
+.mobile-create-option-icon.life {
+  background: var(--accent-life-soft);
+  color: var(--accent-life);
+}
+
+.overview-icon.mint,
+.timeline-marker.mint,
+.note-type-icon.mint {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.overview-icon.blue,
+.timeline-marker.blue,
+.note-type-icon.blue {
+  background: var(--accent-book-soft);
+  color: var(--accent-book);
+}
+
+.overview-icon.coral,
+.timeline-marker.coral,
+.note-type-icon.coral {
+  background: var(--accent-life-soft);
+  color: var(--accent-life);
+}
+
+.timeline-marker.yellow,
+.note-type-icon.yellow {
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.profile-avatar,
+.top-avatar,
+.workspace-avatar {
+  background: var(--avatar);
+}
+
+.app-dialog-icon {
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dark .app-dialog-icon {
+  border-color: color-mix(in srgb, var(--primary) 25%, var(--border));
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.app-dialog-icon.destructive {
+  border-color: color-mix(in srgb, var(--destructive) 25%, var(--border));
+  background: color-mix(in srgb, var(--destructive) 9%, var(--surface));
+  color: var(--destructive);
+}
+
+.dark .app-dialog-icon.destructive {
+  border-color: color-mix(in srgb, var(--destructive) 30%, var(--border));
+  background: color-mix(in srgb, var(--destructive) 14%, var(--surface));
+  color: var(--destructive);
+}
+
+.login-story {
+  background: var(--login-story-bg);
+  color: var(--login-story-fg);
+}
+
+.dark .login-story {
+  background: var(--login-story-bg);
+  color: var(--login-story-fg);
+}
+
+.eyebrow,
+.login-story-copy p,
+.story-foot {
+  color: var(--login-story-muted);
+}
+
+.dark .eyebrow,
+.dark .login-story-copy p,
+.dark .story-foot {
+  color: var(--login-story-muted);
+}
+
+.story-line {
+  background: var(--primary);
+}
+
+.overview-note svg,
+.accent-warning {
+  color: var(--accent-warning);
+}
+
+.book-nav-mark {
+  background: var(--accent-note);
+}
+
+.book-nav-mark.blue,
+.book-cover.blue,
+.book-cover-placeholder.blue {
+  background: var(--accent-book-soft);
+  color: var(--accent-book);
+}
+
+.book-nav-mark.clay,
+.book-cover.clay,
+.book-cover-placeholder.clay {
+  background: var(--accent-life-soft);
+  color: var(--accent-life);
+}
+
+.book-nav-mark.gold,
+.book-cover.gold,
+.book-cover-placeholder.gold {
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.book-cover:not(.blue):not(.clay):not(.gold):not(.book-cover-photo),
+.book-cover-placeholder {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.transfer-option-icon.export {
+  background: var(--accent-book-soft);
+  color: var(--accent-book);
+}
+
+.transfer-option-icon.import {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.transfer-warning {
+  border-color: color-mix(in srgb, var(--accent-warning) 25%, var(--border));
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.mobile-create-option-icon.note {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.mobile-create-option-icon.life {
+  background: var(--accent-life-soft);
+  color: var(--accent-life);
+}
+
+.chapter-number,
+.life-month-link:hover,
+.life-month-link:focus-visible {
+  color: var(--primary);
+}
+
+.life-month-link:hover .life-month-dot {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.dark .life-composer-mark {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.dark .book-cover-placeholder {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.memo-row,
+.book-card,
+.editor-paper,
+.book-cover-editor,
+.app-dialog-popup,
+.command-dialog,
+.mobile-create-sheet,
+.life-photo {
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+.app-shell {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.app-shell .nav-label,
+.app-shell .breadcrumbs,
+.app-shell .page-eyebrow,
+.app-shell .subtle-count,
+.app-shell .list-summary,
+.app-shell .memo-time,
+.app-shell .timeline-meta,
+.app-shell .chapter-updated,
+.app-shell .book-detail-meta,
+.app-shell .settings-footer,
+.app-shell .transfer-type {
+  font-size: 12px;
+}
+
+.app-shell .nav-item,
+.app-shell .page-description,
+.app-shell .empty-state p,
+.app-shell .tag-detail-empty p,
+.app-shell .timeline-excerpt,
+.app-shell .memo-body > .note-content-preview,
+.app-shell .book-card-copy small,
+.app-shell .book-description-input,
+.app-shell .book-description-readonly,
+.app-shell .setting-copy small,
+.app-shell .transfer-option-copy p,
+.app-shell .life-record-meta,
+.app-shell .life-rail-label,
+.app-shell .life-stream-end,
+.app-shell .life-empty p {
+  font-size: 13px;
+}
+
+.app-shell .timeline-copy > strong,
+.app-shell .book-card-copy strong,
+.app-shell .chapter-row-copy strong,
+.app-shell .empty-state h3,
+.app-shell .tag-detail-empty h3,
+.app-shell .life-empty h2 {
+  font-size: 15px;
+}
+
+.app-shell .section-toolbar h2,
+.app-shell .search-results-head h2,
+.app-shell .settings-section-heading h2,
+.app-shell .transfer-option-copy h3 {
+  font-size: 16px;
+}
+
+.app-shell .tag-chip,
+.app-shell .tag-suggestion small,
+.app-shell .chapter-row-copy i,
+.app-shell .book-card-copy > span,
+.app-shell .book-cover-mark,
+.app-shell .life-photo figcaption {
+  font-size: 11px;
+}
+
+.app-shell .life-record-text,
+.app-shell .mobile-chapter-content,
+.app-shell .memo-textarea,
+.app-shell .rich-editor,
+.app-shell .rich-editor .tiptap {
+  font-size: 15px;
+}
+
+.app-shell .setting-copy strong,
+.app-shell .book-create-field > span,
+.app-shell .form-kicker,
+.app-shell .field-label {
+  font-size: 13px;
+}
+
+.settings-section {
+  max-width: 820px;
+}
+
+.settings-group {
+  margin-top: 14px;
+}
+
+.settings-group + .settings-group {
+  margin-top: 28px;
+}
+
+.settings-group .settings-section-heading {
+  padding: 18px 0 12px;
+}
+
+.settings-group .settings-section-heading h2 {
+  font-size: 16px;
+}
+
+.settings-group .settings-section-heading p {
+  margin-top: 5px;
+  font-size: 13px;
+}
+
+.setting-row {
+  min-height: 76px;
+  gap: 14px;
+  border-top-color: var(--border);
+}
+
+.setting-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--primary);
+}
+
+.setting-copy {
+  gap: 4px;
+}
+
+.setting-copy strong {
+  font-size: 14px;
+}
+
+.setting-copy small {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-select-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 144px;
+  align-items: center;
+}
+
+.settings-select-wrap select {
+  width: 100%;
+  height: 36px;
+  appearance: none;
+  padding: 0 32px 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.settings-select-wrap svg {
+  position: absolute;
+  right: 10px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.settings-tabs {
+  gap: 22px;
+}
+
+.settings-tabs button {
+  min-height: 42px;
+  height: 42px;
+  padding-inline: 4px;
+  font-size: 13px;
+}
+
+.transfer-section {
+  max-width: 820px;
+  padding-top: 24px;
+}
+
+.transfer-intro {
+  align-items: flex-start;
+  gap: 14px;
+  padding-bottom: 22px;
+}
+
+.transfer-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+}
+
+.transfer-intro h2 {
+  margin: 1px 0 5px;
+  font-size: 17px;
+}
+
+.transfer-intro p {
+  max-width: 560px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.settings-data-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 16px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.settings-data-summary > div {
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 18px;
+}
+
+.settings-data-summary > div + div {
+  border-left: 1px solid var(--border);
+}
+
+.settings-data-summary span,
+.settings-backup-status > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.settings-data-summary strong {
+  color: var(--foreground);
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-backup-status {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.settings-backup-status > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-backup-status svg {
+  color: var(--primary);
+}
+
+.settings-backup-status strong {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 550;
+  text-align: right;
+}
+
+.transfer-option {
+  gap: 14px;
+  padding: 22px 0;
+}
+
+.transfer-option-icon {
+  width: 36px;
+  height: 36px;
+  flex-basis: 36px;
+}
+
+.transfer-option-copy h3 {
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+.transfer-option-copy p {
+  max-width: 580px;
+  margin-bottom: 13px;
+  font-size: 13px;
+}
+
+.app-shell .page-heading h1 {
+  font-size: 28px;
+}
+
+.app-shell .life-heading h1 {
+  font-size: 28px;
+}
+
+.app-shell .life-heading {
+  align-items: flex-end;
+  margin: 0 0 30px;
+  padding: 0;
+  border: 0;
+}
+
+.app-shell .tag-color,
+.app-shell .tag-color-0 {
+  background: var(--accent-note-soft);
+  color: var(--accent-note);
+}
+
+.app-shell .tag-color-1 {
+  background: var(--accent-book-soft);
+  color: var(--accent-book);
+}
+
+.app-shell .tag-color-2 {
+  background: var(--accent-life-soft);
+  color: var(--accent-life);
+}
+
+.app-shell .tag-color-3 {
+  background: var(--accent-warning-soft);
+  color: var(--accent-warning);
+}
+
+.app-shell .tag-color-4 {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dot-1 {
+  background: var(--accent-book);
+}
+
+.dot-2 {
+  background: var(--accent-life);
+}
+
+.dot-3 {
+  background: var(--accent-warning);
+}
+
+.editor-paper,
+.book-cover-editor,
+.app-dialog-popup,
+.command-dialog,
+.mobile-create-sheet,
+.memo-row,
+.book-card,
+.life-photo {
+  border-color: var(--border);
+  background-color: var(--surface);
+}
+
+@media (max-width: 700px) {
+  .global-search-trigger {
+    min-height: 40px;
+    height: 40px;
+  }
+
+  .app-shell .inline-search,
+  .app-shell .search-box-large {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .app-shell .page-heading h1,
+  .app-shell .life-heading h1 {
+    font-size: 25px;
+  }
+
+  .app-shell .life-heading {
+    align-items: flex-start;
+    margin-bottom: 20px;
+  }
+
+  .settings-group .settings-section-heading {
+    padding-top: 15px;
+  }
+
+  .setting-row {
+    min-height: 72px;
+    gap: 10px;
+  }
+
+  .setting-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .settings-select-wrap {
+    min-width: 125px;
+  }
+
+  .settings-data-summary > div {
+    min-height: 68px;
+    padding-inline: 12px;
+  }
+
+  .settings-backup-status {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    padding-block: 10px;
+  }
+
+  .settings-backup-status strong {
+    padding-left: 23px;
+    text-align: left;
+  }
+
+  .book-actions button[data-slot="button"] {
+    min-height: var(--control-height);
+    height: var(--control-height);
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+
+  .life-composer-footer > button[data-size="sm"] {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .text-field,
+  .book-create-field > input,
+  .book-create-tags > input {
+    font-size: 16px;
+  }
+
+  .note-editor-shell .editor-actions > button[data-slot="button"] {
+    min-height: 40px !important;
+    height: 40px !important;
+    font-size: 13px !important;
+  }
+
+  .note-editor-shell .editor-actions > button[data-size="icon-sm"] {
+    width: 40px !important;
+    padding: 0 !important;
+  }
+
+  .note-editor-shell .editor-actions > button:first-child {
+    display: inline-flex !important;
+  }
+
+  .mobile-bottom-nav > button {
+    min-height: 48px;
+  }
+}

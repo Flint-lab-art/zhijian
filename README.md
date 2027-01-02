@@ -32,9 +32,12 @@ ZHIJIAN_PASSWORD=use-a-private-password
 # 可选项
 ZHIJIAN_ADDR=:8080
 ZHIJIAN_DB_PATH=./data/zhijian.db
+# HTTPS deployment: ZHIJIAN_COOKIE_SECURE=true
 ```
 
 `.env` 不应提交到版本库。进程环境变量优先于 `.env` 中的同名设置。
+HTTPS 部署应启用 `ZHIJIAN_COOKIE_SECURE=true`；Docker 镜像默认已启用，纯 HTTP 本地开发保持关闭。
+如果服务经过 Caddy 反代，可将 Caddy 到应用的来源地址填入 `ZHIJIAN_TRUSTED_PROXIES`（逗号分隔的精确 IP/CIDR），让登录限速按真实访客来源计算；留空时只按 TCP 对端计数。
 
 ## 本地开发
 
@@ -81,7 +84,7 @@ OUTPUT_DIR=/path/to/output OUTPUT_NAME=zhijian ./scripts/package.sh
 ./dist/zhijian
 ```
 
-服务默认监听 `:8080`。首次启动会创建 SQLite 数据库和数据目录。数据库默认为 `data/zhijian.db`；封面和正文图片保存在数据库同级的 `uploads/covers` 与 `uploads/images` 目录中。部署时应一并备份数据库和 `uploads` 目录。
+服务默认监听 `:8080`。首次启动会创建 SQLite 数据库和数据目录。数据库默认为 `data/zhijian.db`；封面、笔记/章节正文图片和生活记录图片分别保存在数据库同级的 `uploads/cover`、`uploads/note` 与 `uploads/life` 目录中。正文图片目录每天检查一次，只清理超过 7 天且未被内容引用的图片。部署时应一并备份数据库和 `uploads` 目录。
 
 ## 检查
 
@@ -95,13 +98,14 @@ cd backend && go test ./...
 
 - 登录、会话校验和退出登录
 - 首页时间线、笔记列表、标签浏览与搜索
+- 生活记录流，支持文字、地点、日期和多张竖向图片
 - 笔记快速记录
 - 书籍创建、编辑、封面上传和删除
 - 书籍章节创建、编辑、删除和 HTML 富文本
 - 富文本粘贴图片上传
-- 数据导入与导出
+- 笔记、知识书、章节和生活记录的 JSON 导入与导出
 - 响应式布局和暗色模式
 
 ## 数据与隐私
 
-笔记、书籍、章节和标签存储在本地 SQLite 数据库。账号密码由 `.env` 或进程环境变量提供，不存在注册 API。不要将 `.env`、数据库文件或上传目录提交到公开版本库。
+笔记、书籍、章节、生活记录和标签存储在本地 SQLite 数据库；上传图片存储在数据库同级的 `uploads` 目录。账号密码由 `.env` 或进程环境变量提供，不存在注册 API。不要将 `.env`、数据库文件或上传目录提交到公开版本库。
