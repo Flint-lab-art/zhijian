@@ -1,10 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"os"
@@ -13,11 +18,29 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	_ "golang.org/x/image/webp"
 	"gorm.io/gorm"
 	"zhijian/backend/internal/model"
 )
 
 const maxInlineImageBytes int64 = 10 << 20
+const maxImagePixels int64 = 40000000
+
+func validateImage(data []byte) (string, bool) {
+	contentType := http.DetectContentType(data)
+	if _, ok := imageExtension(contentType); !ok {
+		return "", false
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxImagePixels {
+		return "", false
+	}
+	_, decodedFormat, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != decodedFormat {
+		return "", false
+	}
+	return contentType, true
+}
 
 func (s *Server) uploadNoteImage(c *gin.Context) {
 	s.uploadImage(c, s.noteImageDir, "/api/uploads/notes/")
@@ -59,12 +82,12 @@ func (s *Server) uploadImage(c *gin.Context, dir, prefix string) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "image must be 10 MB or smaller"})
 		return
 	}
-	contentType := http.DetectContentType(data)
-	extension, ok := imageExtension(contentType)
+	contentType, ok := validateImage(data)
 	if !ok {
 		badRequest(c, "image must be JPG, PNG, or WebP")
 		return
 	}
+	extension, _ := imageExtension(contentType)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		fail(c, err)
 		return

@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
-import { matchRoutes, useLocation, useNavigate } from 'react-router'
+import { matchRoutes, useBlocker, useLocation, useNavigate } from 'react-router'
 import { Dialog } from '@base-ui/react/dialog'
 import {
   Archive, ArrowDownToLine, ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Eye,
   Command, FilePlus2, FileText, FolderOpen, Hash, ImagePlus, LayoutGrid, ListFilter, LogOut,
-  History, List, Menu, Minus, Monitor, PanelLeftClose, Plus, Search, Settings2, Sparkles,
+  History, List, Menu, Minus, Monitor, PanelLeftClose, Plus, Search, Settings2,
   Tag, TextQuote, Trash2, Upload, X,
 } from 'lucide-react'
 import { Button } from './components/ui/button'
@@ -25,6 +25,8 @@ type AppDialogState = {
   confirmLabel: string
   destructive?: boolean
   onConfirm: () => void
+  discardLabel?: string
+  onDiscard?: () => void
 }
 type BookCreateInput = { title: string; description: string; tags: string[]; coverFile: File | null }
 type ChapterDraft = { bookId: string; chapter: Chapter }
@@ -34,7 +36,7 @@ const hasChapterContent = (value: string) => {
   const document = new DOMParser().parseFromString(value, 'text/html')
   return Boolean(document.body.textContent?.trim() || document.body.querySelector('img[src]'))
 }
-const noteExcerpt = (note: Note) => note.body.trim() || '空白笔记'
+const noteExcerpt = (note: Note) => note.title.trim() || note.body.trim().slice(0, 100) || '空白笔记'
 const chapterExcerpt = (chapter: Chapter) => htmlText(chapter.body).slice(0, 120) || '空白章节'
 function chapterSubtreeIds(chapters: Chapter[], rootId: string) {
   const ids = new Set([rootId])
@@ -62,6 +64,7 @@ function flattenChapterTree(chapters: Chapter[]) {
   return ordered
 }
 const readingProgressKey = (bookId: string) => 'zhijian:reading-progress:' + bookId
+const emptyNoteDraft: Note = { id: 'new', title: '', body: '', tags: [], updatedAt: '刚刚', updatedAtISO: new Date().toISOString() }
 
 const routeConfig = [
   { path: '/', handle: { page: 'timeline' as Page } },
@@ -102,7 +105,13 @@ function App() {
   const [loginError, setLoginError] = useState('')
   const [notes, setNotes] = useState<Note[]>([])
   const [noteDraft, setNoteDraft] = useState<Note | null>(null)
+  const [noteDirty, setNoteDirty] = useState(false)
   const [books, setBooks] = useState<Book[]>([])
+  const [noteTotal, setNoteTotal] = useState(0)
+  const [bookTotal, setBookTotal] = useState(0)
+  const [chapterTotal, setChapterTotal] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const loadedChapterBooks = useRef(new Set<string>())
   const [chapterDraft, setChapterDraft] = useState<ChapterDraft | null>(null)
   const [bookCreateLoading, setBookCreateLoading] = useState(false)
   const [workspaceStatus, setWorkspaceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -129,8 +138,23 @@ function App() {
   const [dialog, setDialog] = useState<AppDialogState | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
   const toastTimer = useRef<number | undefined>(undefined)
+  const noteDirtyRef = useRef(false)
   const location = useLocation()
   const routerNavigate = useNavigate()
+  const blocker = useBlocker(useCallback(() => noteDirtyRef.current, []))
+  const markNoteDirty = (dirty: boolean) => {
+    noteDirtyRef.current = dirty
+    setNoteDirty(dirty)
+  }
+
+  useEffect(() => {
+    if (!mobileCreateOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileCreateOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [mobileCreateOpen])
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 700px)')
@@ -151,13 +175,24 @@ function App() {
 
   const route = routeFromPath(location.pathname)
   const page = route.page
-  const note = route.noteId === 'new' ? noteDraft : notes.find((item) => item.id === route.noteId)
+  const routeBookId = route.bookId
+  const note = route.noteId === 'new' ? noteDraft ?? emptyNoteDraft : notes.find((item) => item.id === route.noteId)
   const book = books.find((item) => item.id === route.bookId)
   const chapter = route.chapterId === 'new' && chapterDraft && chapterDraft.bookId === route.bookId
     ? chapterDraft.chapter
     : book?.chapters.find((item) => item.id === route.chapterId)
   const titles: Partial<Record<Page, string>> = { timeline: '时间线', life: '生活记录', notes: '我的笔记', books: '知识书架', 'book-create': '新建知识书', search: '搜索', tags: '标签', settings: '设置与迁移' }
   const title = page === 'note' ? '笔记' : page === 'book' || page === 'book-read' ? book?.title || '知识书' : page === 'chapter' || page === 'chapter-read' ? chapter?.title || '章节' : titles[page] || '知笺'
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!noteDirtyRef.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnBeforeUnload)
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
+  }, [])
 
   useEffect(() => {
     if (!book || !chapter || !(page === 'chapter-read' || (page === 'chapter' && isMobile))) return
@@ -169,6 +204,10 @@ function App() {
       const data = await api.loadWorkspace()
       setNotes(data.notes)
       setBooks(data.books)
+      loadedChapterBooks.current = new Set(data.books.map((item) => item.id))
+      setNoteTotal(data.noteTotal)
+      setBookTotal(data.bookTotal)
+      setChapterTotal(data.chapterTotal)
       setWorkspaceError('')
       setWorkspaceStatus('ready')
     } catch (error) {
@@ -176,6 +215,55 @@ function App() {
       setWorkspaceStatus('error')
     }
   }, [])
+  useEffect(() => {
+    if (!routeBookId || loadedChapterBooks.current.has(routeBookId)) return
+    loadedChapterBooks.current.add(routeBookId)
+    void api.listChapters(routeBookId).then((chapters) => setBooks((current) => current.map((item) => item.id === routeBookId ? { ...item, chapters } : item))).catch((error) => {
+      loadedChapterBooks.current.delete(routeBookId)
+      setActionError(error instanceof Error ? error.message : '无法加载章节')
+    })
+  }, [routeBookId])
+  const loadMore = async (kind: 'notes' | 'books') => {
+    if (loadingMore) return
+    setLoadingMore(true)
+    setActionError('')
+    try {
+      if (kind === 'notes') {
+        const page = await api.listNotesPage(notes.length)
+        setNotes((current) => [...current, ...page.items])
+        setNoteTotal(page.total)
+      } else {
+        const page = await api.listBooksPage(books.length)
+        const detailed = await Promise.all(page.items.map(async (item) => ({ ...item, chapters: await api.listChapters(item.id) })))
+        setBooks((current) => [...current, ...detailed])
+        setBookTotal(page.total)
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '加载更多内容失败')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+  const loadMoreSearch = async () => {
+    if (loadingMore) return
+    setLoadingMore(true)
+    try {
+      const [notePage, bookPage] = await Promise.all([
+        notes.length < noteTotal ? api.listNotesPage(notes.length) : Promise.resolve(null),
+        books.length < bookTotal ? api.listBooksPage(books.length) : Promise.resolve(null),
+      ])
+      if (notePage) { setNotes((current) => [...current, ...notePage.items]); setNoteTotal(notePage.total) }
+      if (bookPage) {
+        const detailed = await Promise.all(bookPage.items.map(async (item) => ({ ...item, chapters: await api.listChapters(item.id) })))
+        setBooks((current) => [...current, ...detailed])
+        setBookTotal(bookPage.total)
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '搜索更多内容失败')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
   useEffect(() => {
     if (location.pathname === '/mobile-preview') return
     let active = true
@@ -212,6 +300,10 @@ function App() {
   }
 
   const signOut = async () => {
+    if (noteDirty) {
+      setActionError('请先保存当前笔记，再退出登录。')
+      return
+    }
     await api.logout().catch(() => undefined)
     setAuthStatus('signed-out')
     setWorkspaceStatus('idle')
@@ -223,14 +315,13 @@ function App() {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setCommandOpen((open) => !open) }
       if (event.key === 'Escape') setCommandOpen(false)
-    if (event.key === 'Escape') setMobileCreateOpen(false)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [])
   const searchedNotes = useMemo(() => {
     const value = query.toLowerCase().trim()
-    return notes.filter((item) => !value || (item.body + ' ' + item.tags.join(' ')).toLowerCase().includes(value))
+    return notes.filter((item) => !value || (item.title + ' ' + item.body + ' ' + item.tags.join(' ')).toLowerCase().includes(value))
   }, [notes, query])
   const searchedBooks = useMemo(() => {
     const value = query.toLowerCase().trim()
@@ -264,12 +355,9 @@ function App() {
     }
     if (authStatus === 'signed-in' && workspaceStatus === 'ready') {
       if (location.pathname === '/' && landingPage !== 'timeline') routerNavigate('/' + landingPage, { replace: true })
-      else if (isMobile && page === 'timeline') routerNavigate('/notes', { replace: true })
-      else if (page === 'note' && ((!note && route.noteId === 'new') || (route.noteId !== 'new' && !note))) routerNavigate('/notes', { replace: true })
+      else if (page === 'note' && route.noteId !== 'new' && !note) routerNavigate('/notes', { replace: true })
       else if ((page === 'book' || page === 'book-read' || page === 'chapter' || page === 'chapter-read') && !book) routerNavigate('/books', { replace: true })
       else if ((page === 'chapter' || page === 'chapter-read') && book && !chapter) routerNavigate('/books/' + encodeURIComponent(book.id), { replace: true })
-      else if (isMobile && page === 'book-create') routerNavigate('/books', { replace: true })
-      else if (isMobile && page === 'chapter' && route.chapterId === 'new' && book) routerNavigate('/books/' + encodeURIComponent(book.id), { replace: true })
       else if (page === 'book-read' && book) {
         const ordered = flattenChapterTree(book.chapters)
         const savedId = localStorage.getItem(readingProgressKey(book.id))
@@ -301,7 +389,7 @@ function App() {
   const readChapter = (parent: Book, item: Chapter) => navigate('/books/' + encodeURIComponent(parent.id) + '/chapters/' + encodeURIComponent(item.id) + '/read')
   const createNote = () => {
     setActionError('')
-    setNoteDraft({ id: 'new', body: '', tags: [], updatedAt: '刚刚' })
+    if (!noteDirtyRef.current) setNoteDraft({ id: 'new', title: '', body: '', tags: [], updatedAt: '刚刚', updatedAtISO: new Date().toISOString() })
     navigate('/notes/new')
   }
   const createBook = () => {
@@ -322,6 +410,7 @@ function App() {
         cover: uploadedCover || 'sage',
       })
       setBooks((current) => [item, ...current])
+      setBookTotal((current) => current + 1)
       notify('书籍已创建')
       navigate('/books/' + encodeURIComponent(item.id))
     } catch (error) {
@@ -341,16 +430,18 @@ function App() {
       body: '<p></p>',
       tags: [],
       updatedAt: '刚刚',
+      updatedAtISO: new Date().toISOString(),
     }
     setChapterDraft({ bookId: book.id, chapter: draft })
     navigate('/books/' + encodeURIComponent(book.id) + '/chapters/new')
   }
   const updateNote = (id: string, changes: Partial<Note>) => {
+    markNoteDirty(true)
     if (id === 'new') {
-      setNoteDraft((current) => current ? { ...current, ...changes, updatedAt: '刚刚' } : current)
+      setNoteDraft((current) => ({ ...(current ?? { id: 'new', title: '', body: '', tags: [], updatedAt: '刚刚', updatedAtISO: new Date().toISOString() }), ...changes, updatedAt: '刚刚', updatedAtISO: new Date().toISOString() }))
       return
     }
-    setNotes((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item))
+    setNotes((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚', updatedAtISO: new Date().toISOString() } : item))
   }
   const updateBook = (id: string, changes: Partial<Book>) => setBooks((current) => current.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item))
   const updateChapter = (parentId: string, id: string, changes: Partial<Chapter>) => {
@@ -361,7 +452,7 @@ function App() {
     setBooks((current) => current.map((parent) => parent.id === parentId ? { ...parent, updatedAt: '刚刚', chapters: parent.chapters.map((item) => item.id === id ? { ...item, ...changes, updatedAt: '刚刚' } : item) } : parent))
   }
 
-  const saveNote = async (id: string) => {
+  const saveNote = async (id: string, onSaved?: () => void) => {
     const draft = id === 'new' ? noteDraft : notes.find((item) => item.id === id)
     if (!draft) return
     setActionError('')
@@ -373,12 +464,16 @@ function App() {
       const saved = id === 'new' ? await api.createNote(draft) : await api.updateNote(draft)
       if (id === 'new') {
         setNotes((current) => [saved, ...current])
+        setNoteTotal((current) => current + 1)
         setNoteDraft(null)
       } else {
         setNotes((current) => current.map((item) => item.id === id ? saved : item))
       }
+      markNoteDirty(false)
       notify('笔记已保存')
-      navigate('/notes')
+      if (onSaved) onSaved()
+      else if (blocker.state === 'blocked') blocker.proceed()
+      else navigate('/notes')
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '保存笔记失败')
     }
@@ -389,6 +484,8 @@ function App() {
     try {
       await api.deleteNote(id)
       setNotes((current) => current.filter((item) => item.id !== id))
+      setNoteTotal((current) => Math.max(0, current - 1))
+      markNoteDirty(false)
       navigate('/notes')
       notify('笔记已删除')
     } catch (error) {
@@ -400,7 +497,10 @@ function App() {
     setActionError('')
     try {
       await api.deleteBook(id)
+      const deleted = books.find((item) => item.id === id)
       setBooks((current) => current.filter((item) => item.id !== id))
+      setBookTotal((current) => Math.max(0, current - 1))
+      if (deleted) setChapterTotal((current) => Math.max(0, current - deleted.chapters.length))
       navigate('/books')
       notify('书籍已删除')
     } catch (error) {
@@ -417,6 +517,7 @@ function App() {
       onConfirm: () => {
         if (id === 'new') {
           setNoteDraft(null)
+          markNoteDirty(false)
           navigate('/notes')
         } else {
           void deleteNote(id)
@@ -439,9 +540,14 @@ function App() {
     setActionError('')
     try {
       if (chapterId !== 'new') await api.deleteChapter(bookId, chapterId)
-      setBooks((current) => current.map((item) => item.id === bookId
-        ? { ...item, chapters: item.chapters.filter((entry) => !chapterSubtreeIds(item.chapters, chapterId).has(entry.id)) }
-        : item))
+      const currentBook = books.find((item) => item.id === bookId)
+      const removedIds = currentBook ? chapterSubtreeIds(currentBook.chapters, chapterId) : new Set<string>()
+      if (chapterId !== 'new') setChapterTotal((count) => Math.max(0, count - removedIds.size))
+      setBooks((current) => current.map((item) => {
+        if (item.id !== bookId) return item
+        const chapters = item.chapters.filter((entry) => !removedIds.has(entry.id))
+        return { ...item, chapters, chapterCount: chapters.length }
+      }))
       if (chapterId === 'new') setChapterDraft(null)
       navigate('/books/' + encodeURIComponent(bookId))
       notify(chapterId === 'new' ? '章节草稿已放弃' : '章节已删除')
@@ -474,7 +580,7 @@ function App() {
     setActionError('')
     try {
       const saved = await api.updateBook(draft)
-      setBooks((current) => current.map((item) => item.id === id ? { ...saved, chapters: item.chapters } : item))
+      setBooks((current) => current.map((item) => item.id === id ? { ...saved, chapters: item.chapters, chapterCount: item.chapters.length } : item))
       notify('书籍已保存')
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '保存书籍失败')
@@ -493,7 +599,8 @@ function App() {
     }
     try {
       const saved = chapterId === 'new' ? await api.createChapter(bookId, draft) : await api.updateChapter(bookId, draft)
-      setBooks((current) => current.map((item) => item.id === bookId ? { ...item, updatedAt: saved.updatedAt, chapters: chapterId === 'new' ? [...item.chapters, saved] : item.chapters.map((entry) => entry.id === chapterId ? saved : entry) } : item))
+      if (chapterId === 'new') setChapterTotal((current) => current + 1)
+      setBooks((current) => current.map((item) => item.id === bookId ? { ...item, updatedAt: saved.updatedAt, chapters: chapterId === 'new' ? [...item.chapters, saved] : item.chapters.map((entry) => entry.id === chapterId ? saved : entry), chapterCount: chapterId === 'new' ? (item.chapterCount ?? item.chapters.length) + 1 : item.chapterCount } : item))
       if (chapterId === 'new') {
         setChapterDraft(null)
         navigate('/books/' + encodeURIComponent(bookId) + '/chapters/' + encodeURIComponent(saved.id), true)
@@ -528,7 +635,7 @@ function App() {
       if (data.lifeRecords !== undefined && !Array.isArray(data.lifeRecords)) throw new Error('生活记录数据结构不正确')
       const books = data.books.map((book) => {
         if (!book || typeof book !== 'object') throw new Error('书籍数据结构不正确')
-        return { ...book, chapters: Array.isArray(book.chapters) ? book.chapters : [] }
+        return { ...book, title: typeof book.title === 'string' ? book.title : '', chapters: Array.isArray(book.chapters) ? book.chapters : [] }
       })
       setPendingImport({ notes: data.notes, books, lifeRecords: data.lifeRecords ?? [] })
     } catch (error) { setImportError(error instanceof Error ? error.message : '无法读取此文件') }
@@ -536,6 +643,10 @@ function App() {
   }
   const confirmImport = async () => {
     if (!pendingImport || importing) return
+    if (noteDirty) {
+      setImportError('请先保存当前笔记，再恢复备份。')
+      return
+    }
     setImporting(true)
     setImportError('')
     try {
@@ -555,6 +666,30 @@ function App() {
     setImportError('')
   }
 
+  const blockerDialog: AppDialogState | null = blocker.state === 'blocked' && note ? {
+      title: '笔记尚未保存',
+      description: '保存后继续前往目标页面，也可以放弃本次修改。',
+      confirmLabel: '保存并离开',
+      onConfirm: () => { void saveNote(note.id, () => blocker.proceed()) },
+      discardLabel: '放弃更改',
+      onDiscard: () => {
+        if (note.id === 'new') {
+          setNoteDraft(null)
+          markNoteDirty(false)
+          blocker.proceed()
+          return
+        }
+        void api.loadWorkspace().then((data) => {
+          setNotes(data.notes)
+          setBooks(data.books)
+          markNoteDirty(false)
+          blocker.proceed()
+        }).catch((error: unknown) => {
+          setActionError(error instanceof Error ? error.message : '无法放弃修改，请重试')
+        })
+      },
+    } : null
+
   if (location.pathname === '/mobile-preview') return <MobilePreview />
   if (authStatus === 'checking') return <main className="workspace-state"><span className="spinner" /> 正在检查登录状态</main>
   if (authStatus === 'signed-out' && page !== 'login') return <main className="workspace-state"><span className="spinner" /> 正在前往登录页</main>
@@ -568,14 +703,14 @@ function App() {
   const sidebarBooks = book && !books.slice(0, 4).some((item) => item.id === book.id) ? [book, ...books.slice(0, 3)] : books.slice(0, 4)
   const runCommand = (action: () => void) => { action(); setQuery(''); setCommandOpen(false) }
 
-  const readingMode = page === 'book-read' || page === 'chapter-read' || (page === 'chapter' && isMobile)
-  return <div className={'app-shell' + (compactMode ? ' compact-mode' : '') + (isMobile ? ' mobile-app' : '') + (page === 'chapter' && !isMobile ? ' chapter-editor-shell' : '') + (page === 'note' ? ' note-editor-shell' : '') + (readingMode ? ' reading-shell' : '')}>
+  const readingMode = page === 'book-read' || page === 'chapter-read' || (page === 'chapter' && isMobile && route.chapterId !== 'new')
+  return <div className={'app-shell' + (compactMode ? ' compact-mode' : '') + (isMobile ? ' mobile-app' : '') + (page === 'chapter' && (!isMobile || route.chapterId === 'new') ? ' chapter-editor-shell' : '') + (page === 'note' ? ' note-editor-shell' : '') + (readingMode ? ' reading-shell' : '')}>
     {mobileNavOpen && <button className="mobile-scrim" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)} />}
     <aside className={'sidebar' + (mobileNavOpen ? ' sidebar-open' : '')}>
       <div className="sidebar-head"><button className="brand-button" onClick={() => go('timeline')}><BrandMark /><span>知笺</span><ChevronDown size={14} className="brand-chevron" /></button><Button variant="ghost" size="icon-sm" className="mobile-close" aria-label="关闭导航" onClick={() => setMobileNavOpen(false)}><PanelLeftClose size={17} /></Button></div>
       <div className="sidebar-scroll">
-        <div className="nav-group"><p className="nav-label">记录</p><NavItem active={page === 'timeline'} icon={<LayoutGrid size={17} />} label="笔记时间线" onClick={() => go('timeline')} /><NavItem active={page === 'life'} icon={<ImagePlus size={17} />} label="生活记录" onClick={() => navigate('/life')} /><NavItem active={page === 'notes' || page === 'note'} icon={<FileText size={17} />} label="全部笔记" count={notes.length} onClick={() => go('notes')} /></div>
-        <div className="nav-group book-nav-group"><p className="nav-label">知识书架</p><NavItem active={page === 'books'} icon={<BookOpen size={17} />} label="所有书籍" count={books.length} onClick={() => go('books')} />{sidebarBooks.map((item) => { const active = (page === 'book' || page === 'book-read' || page === 'chapter' || page === 'chapter-read') && route.bookId === item.id; return <button className={'nav-item notebook-item' + (active ? ' active' : '')} key={item.id} aria-current={active ? 'page' : undefined} onClick={() => openBook(item)}><span className={'book-nav-mark ' + (item.cover.startsWith('/api/uploads/covers/') ? 'image' : item.cover)} style={item.cover.startsWith('/api/uploads/covers/') ? { backgroundImage: 'url("' + item.cover + '")' } : undefined} /><span>{item.title}</span></button> })}</div>
+        <div className="nav-group"><p className="nav-label">记录</p><NavItem active={page === 'timeline'} icon={<LayoutGrid size={17} />} label="笔记时间线" onClick={() => go('timeline')} /><NavItem active={page === 'life'} icon={<ImagePlus size={17} />} label="生活记录" onClick={() => navigate('/life')} /><NavItem active={page === 'notes' || page === 'note'} icon={<FileText size={17} />} label="全部笔记" count={noteTotal} onClick={() => go('notes')} /></div>
+        <div className="nav-group book-nav-group"><p className="nav-label">知识书架</p><NavItem active={page === 'books'} icon={<BookOpen size={17} />} label="所有书籍" count={bookTotal} onClick={() => go('books')} />{sidebarBooks.map((item) => { const active = (page === 'book' || page === 'book-read' || page === 'chapter' || page === 'chapter-read') && route.bookId === item.id; return <button className={'nav-item notebook-item' + (active ? ' active' : '')} key={item.id} aria-current={active ? 'page' : undefined} onClick={() => openBook(item)}><span className={'book-nav-mark ' + (item.cover.startsWith('/api/uploads/covers/') ? 'image' : item.cover)} style={item.cover.startsWith('/api/uploads/covers/') ? { backgroundImage: 'url("' + item.cover + '")' } : undefined} /><span>{item.title}</span></button> })}</div>
         <div className="nav-group"><p className="nav-label">整理</p><NavItem active={page === 'search'} icon={<Search size={17} />} label="搜索" onClick={() => go('search')} /><NavItem active={page === 'tags'} icon={<Hash size={17} />} label="标签" count={allTags.length} onClick={() => go('tags')} /></div>
         <div className="nav-group"><p className="nav-label">管理</p><NavItem active={page === 'settings'} icon={<Settings2 size={17} />} label="设置与迁移" onClick={() => go('settings')} /></div>
       </div>
@@ -586,28 +721,30 @@ function App() {
         {actionError && <div className="api-error-banner" role="alert"><span>{actionError}</span><Button variant="ghost" size="icon-xs" aria-label="关闭错误提示" onClick={() => setActionError('')}><X size={14} /></Button></div>}
         {page === 'timeline' && <TimelinePage userName={accountName} notes={notes} books={books} onOpen={openNote} onOpenChapter={openChapter} onCreate={createNote} />}
         {page === 'life' && <LifePage composerOpen={lifeComposerOpen} onComposerOpenChange={setLifeComposerOpen} />}
-        {page === 'notes' && <NotesPage notes={searchedNotes} query={query} onQuery={setQuery} onOpen={openNote} onDelete={confirmDeleteNote} onCreate={createNote} />}
-        {page === 'note' && note && <NoteEditorPage note={note} onBody={(value) => updateNote(note.id, { body: value })} onAddTag={(value) => addTag(value, note.tags, (tag) => updateNote(note.id, { tags: [...note.tags, tag] }))} onBack={() => go('notes')} onSave={() => void saveNote(note.id)} onDelete={() => confirmDeleteNote(note.id)} />}
-        {page === 'books' && <BooksPage books={searchedBooks} query={query} onQuery={setQuery} onOpen={openBook} onDelete={confirmDeleteBook} onCreate={createBook} />}
-        {page === 'book-create' && !isMobile && <BookCreatePage onBack={() => go('books')} onSubmit={submitBookCreate} isSubmitting={bookCreateLoading} />}
-        {page === 'book' && book && <BookDetailPage readOnly={isMobile} book={book} onUpdate={(value) => updateBook(book.id, value)} onSave={() => void saveBook(book.id)} onDelete={() => confirmDeleteBook(book)} onAddTag={(value) => addTag(value, book.tags, (tag) => updateBook(book.id, { tags: [...book.tags, tag] }))} onChapter={(item) => openChapter(book, item)} onRead={(item) => readChapter(book, item)} onReadBook={() => readBook(book)} onDeleteChapter={(item) => confirmDeleteChapter(book.id, item)} onCreate={createChapter} onBack={() => go('books')} />}
+        {page === 'notes' && <NotesPage notes={searchedNotes} total={noteTotal} query={query} onQuery={setQuery} onOpen={openNote} onDelete={confirmDeleteNote} onCreate={createNote} more={notes.length < noteTotal} loadingMore={loadingMore} onMore={() => void loadMore('notes')} />}
+        {page === 'note' && note && <NoteEditorPage note={note} onTitle={(value) => updateNote(note.id, { title: value })} onBody={(value) => updateNote(note.id, { body: value })} onAddTag={(value) => addTag(value, note.tags, (tag) => updateNote(note.id, { tags: [...note.tags, tag] }))} onBack={() => go('notes')} onSave={() => void saveNote(note.id)} onDelete={() => confirmDeleteNote(note.id)} />}
+        {page === 'books' && <BooksPage books={searchedBooks} total={bookTotal} query={query} onQuery={setQuery} onOpen={openBook} onDelete={confirmDeleteBook} onCreate={createBook} more={books.length < bookTotal} loadingMore={loadingMore} onMore={() => void loadMore('books')} />}
+        {page === 'book-create' && <BookCreatePage onBack={() => go('books')} onSubmit={submitBookCreate} isSubmitting={bookCreateLoading} />}
+        {page === 'book' && book && <BookDetailPage book={book} onUpdate={(value) => updateBook(book.id, value)} onSave={() => void saveBook(book.id)} onDelete={() => confirmDeleteBook(book)} onAddTag={(value) => addTag(value, book.tags, (tag) => updateBook(book.id, { tags: [...book.tags, tag] }))} onChapter={(item) => openChapter(book, item)} onRead={(item) => readChapter(book, item)} onReadBook={() => readBook(book)} onDeleteChapter={(item) => confirmDeleteChapter(book.id, item)} onCreate={createChapter} onBack={() => go('books')} />}
         {page === 'book-read' && <></>}
-        {page === 'chapter' && book && chapter && (isMobile ? <ChapterReaderPage book={book} chapter={chapter} onBack={() => openBook(book)} onReadChapter={(item) => readChapter(book, item)} /> : <Suspense fallback={<EditorLoading />}><ChapterEditor key={chapter.id} note={{ id: chapter.id, title: chapter.title, body: chapter.body, tags: chapter.tags, updatedAt: chapter.updatedAt, parentTitle: book.title }} onTitleChange={(value) => updateChapter(book.id, chapter.id, { title: value })} onBodyChange={(value) => updateChapter(book.id, chapter.id, { body: value })} onAddTag={(value) => addTag(value, chapter.tags, (tag) => updateChapter(book.id, chapter.id, { tags: [...chapter.tags, tag] }))} onUploadImage={async (file) => (await api.uploadNoteImage(file)).url} onBack={() => openBook(book)} onSave={() => void saveChapter(book.id, chapter.id)} onDelete={() => confirmDeleteChapter(book.id, chapter)} /> </Suspense>)}
+        {page === 'chapter' && book && chapter && (isMobile && chapter.id !== 'new' ? <ChapterReaderPage book={book} chapter={chapter} onBack={() => openBook(book)} onReadChapter={(item) => readChapter(book, item)} /> : <Suspense fallback={<EditorLoading />}><ChapterEditor key={chapter.id} note={{ id: chapter.id, title: chapter.title, body: chapter.body, tags: chapter.tags, updatedAt: chapter.updatedAt, parentTitle: book.title }} onTitleChange={(value) => updateChapter(book.id, chapter.id, { title: value })} onBodyChange={(value) => updateChapter(book.id, chapter.id, { body: value })} onAddTag={(value) => addTag(value, chapter.tags, (tag) => updateChapter(book.id, chapter.id, { tags: [...chapter.tags, tag] }))} onUploadImage={async (file) => (await api.uploadNoteImage(file)).url} onBack={() => openBook(book)} onSave={() => void saveChapter(book.id, chapter.id)} onDelete={() => confirmDeleteChapter(book.id, chapter)} /> </Suspense>)}
         {page === 'chapter-read' && book && chapter && <ChapterReaderPage book={book} chapter={chapter} onBack={() => openBook(book)} onReadChapter={(item) => readChapter(book, item)} />}
-        {page === 'search' && <SearchPage notes={searchedNotes} books={searchedBooks} chapters={searchedChapters} query={query} onQuery={setQuery} onNote={openNote} onBook={openBook} onChapter={openChapter} onCommand={() => setCommandOpen(true)} />}
-        {page === 'tags' && <TagsPage notes={notes} books={books} onNote={openNote} onBook={openBook} onChapter={openChapter} />}
-        {page === 'settings' && <SettingsPage darkMode={darkMode} compactMode={compactMode} setCompactMode={setCompactMode} landingPage={landingPage} setLandingPage={setLandingPage} noteCount={notes.length} books={books} lastBackupAt={lastBackupAt} tab={settingsTab} setTab={setSettingsTab} onExport={exportContent} onImport={() => importRef.current?.click()} importError={importError} onFile={(file) => void importContent(file)} importRef={importRef} />}
+        {page === 'search' && <SearchPage notes={searchedNotes} books={searchedBooks} chapters={searchedChapters} query={query} onQuery={setQuery} onNote={openNote} onBook={openBook} onChapter={openChapter} onCommand={() => setCommandOpen(true)} more={notes.length < noteTotal || books.length < bookTotal} loadingMore={loadingMore} onMore={() => void loadMoreSearch()} />}
+        {page === 'tags' && <TagsPage onNote={openNote} onBook={openBook} onChapter={openChapter} />}
+        {page === 'settings' && <SettingsPage darkMode={darkMode} compactMode={compactMode} setCompactMode={setCompactMode} landingPage={landingPage} setLandingPage={setLandingPage} noteCount={noteTotal} bookCount={bookTotal} chapterCount={chapterTotal} lastBackupAt={lastBackupAt} tab={settingsTab} setTab={setSettingsTab} onExport={exportContent} onImport={() => importRef.current?.click()} importError={importError} onFile={(file) => void importContent(file)} importRef={importRef} />}
       </main>
     </div>
     <nav className="mobile-bottom-nav" aria-label="主导航">
+      <button type="button" className={page === 'timeline' ? 'active' : ''} aria-current={page === 'timeline' ? 'page' : undefined} onClick={() => go('timeline')}><LayoutGrid size={19} /><span>首页</span></button>
       <button type="button" className={page === 'life' ? 'active' : ''} aria-current={page === 'life' ? 'page' : undefined} onClick={() => navigate('/life')}><ImagePlus size={19} /><span>生活</span></button>
       <button type="button" className="mobile-create-action" aria-expanded={mobileCreateOpen} aria-controls="mobile-create-sheet" aria-label="新建记录" onClick={() => setMobileCreateOpen(true)}><span><Plus size={21} /></span><small>新建</small></button>
       <button type="button" className={page === 'notes' || page === 'note' ? 'active' : ''} aria-current={page === 'notes' || page === 'note' ? 'page' : undefined} onClick={() => go('notes')}><FileText size={19} /><span>笔记</span></button>
+      <button type="button" className={page === 'books' || page === 'book' || page === 'book-create' || page === 'book-read' || page === 'chapter' || page === 'chapter-read' ? 'active' : ''} aria-current={page === 'books' || page === 'book' || page === 'book-create' || page === 'book-read' || page === 'chapter' || page === 'chapter-read' ? 'page' : undefined} onClick={() => go('books')}><BookOpen size={19} /><span>书架</span></button>
     </nav>
-    {mobileCreateOpen && <div className="mobile-create-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileCreateOpen(false) }}><section className="mobile-create-sheet" id="mobile-create-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-create-title"><div className="mobile-create-sheet-head"><h2 id="mobile-create-title">记下这一刻</h2><button type="button" aria-label="关闭" onClick={() => setMobileCreateOpen(false)}><X size={19} /></button></div><button type="button" className="mobile-create-option" onClick={() => { setMobileCreateOpen(false); createNote() }}><span className="mobile-create-option-icon note"><FileText size={19} /></span><span><strong>快速记笔记</strong><small>写下一句话或一个想法</small></span><ArrowRight size={17} /></button><button type="button" className="mobile-create-option" onClick={() => { setMobileCreateOpen(false); setLifeComposerOpen(true); navigate('/life') }}><span className="mobile-create-option-icon life"><ImagePlus size={19} /></span><span><strong>记录生活</strong><small>添加文字、地点和照片</small></span><ArrowRight size={17} /></button></section></div>}
+    {mobileCreateOpen && <div className="mobile-create-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileCreateOpen(false) }}><section className="mobile-create-sheet" id="mobile-create-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-create-title"><div className="mobile-create-sheet-head"><h2 id="mobile-create-title">新建记录</h2><button type="button" aria-label="关闭" onClick={() => setMobileCreateOpen(false)}><X size={19} /></button></div><button type="button" className="mobile-create-option" onClick={() => { setMobileCreateOpen(false); createNote() }}><span className="mobile-create-option-icon note"><FileText size={19} /></span><span><strong>笔记</strong><small>快速记下想法和内容</small></span><ArrowRight size={17} /></button><button type="button" className="mobile-create-option" onClick={() => { setMobileCreateOpen(false); setLifeComposerOpen(true); navigate('/life') }}><span className="mobile-create-option-icon life"><ImagePlus size={19} /></span><span><strong>生活记录</strong><small>添加文字、地点和照片</small></span><ArrowRight size={17} /></button></section></div>}
     {commandOpen && <div className="command-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false) }}><section className="command-dialog" role="dialog" aria-modal="true" aria-label="搜索与命令"><div className="command-input-row"><Search size={18} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索笔记、书籍和章节……" /><kbd>ESC</kbd><Button variant="ghost" size="icon-xs" aria-label="关闭" onClick={() => setCommandOpen(false)}><X size={15} /></Button></div><div className="command-results">{query.trim() ? <>{matches.length ? matches.map((item) => <button className="command-result" key={item.key} onClick={() => runCommand(item.run)}>{item.icon}<span><strong>{item.title}</strong><small>{item.detail}</small></span><ArrowRight size={14} /></button>) : <EmptyState title="没有匹配的内容" description="换个关键词，或新建一条笔记。" />}</> : <><p className="command-section-label">快速操作</p><button className="command-result" onClick={() => runCommand(createNote)}><FilePlus2 size={16} /><span><strong>快速记一条</strong><small>打开纯文本速记</small></span><kbd>N</kbd></button><button className="command-result" onClick={() => runCommand(createBook)}><BookOpen size={16} /><span><strong>新建知识书</strong><small>创建一本带章节目录的书</small></span><kbd>⌘ B</kbd></button><button className="command-result" onClick={() => runCommand(() => go('timeline'))}><LayoutGrid size={16} /><span><strong>回到时间线</strong><small>浏览最近笔记和章节</small></span><kbd>G H</kbd></button></>}</div><div className="command-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>ESC</kbd> 关闭</span></div></section></div>}
     {toast && <div className="toast-message"><Check size={15} /> {toast}</div>}
-    <AppDialog state={dialog} onConfirm={() => { dialog?.onConfirm(); setDialog(null) }} onClose={() => setDialog(null)} />
+    <AppDialog state={dialog ?? blockerDialog} onConfirm={() => { (dialog ?? blockerDialog)?.onConfirm(); if (dialog) setDialog(null) }} onClose={() => { setDialog(null); if (blocker.state === 'blocked') blocker.reset() }} />
     <RestoreBackupDialog backup={pendingImport} busy={importing} error={importError} onConfirm={() => void confirmImport()} onClose={cancelImport} />
   </div>
 }
@@ -615,7 +752,8 @@ function App() {
 function LoginPage({ loading, error, onSubmit }: { loading: boolean; error: string; onSubmit: (username: string, password: string) => void }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  return <main className="login-screen"><section className="login-story"><div className="login-brand"><BrandMark /><span>知笺</span></div><div className="login-story-copy"><span className="eyebrow"><Sparkles size={14} /> 让想法有处安放</span><h1>把零散的灵感，<br />慢慢写成自己的知识。</h1><p>一个安静、清晰的个人笔记空间。</p></div><div className="story-foot"><span className="story-line" /> 先记下来，再慢慢整理。</div></section><section className="login-form-wrap"><form className="login-form" onSubmit={(event) => { event.preventDefault(); onSubmit(username.trim(), password) }}><span className="form-kicker">个人知识库</span><h2>登录知笺</h2><label className="field-label" htmlFor="login-username">账号</label><input id="login-username" className="text-field" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required /><label className="field-label" htmlFor="login-password">密码</label><input id="login-password" className="text-field" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<Button type="submit" className="login-submit" disabled={loading || !username.trim() || !password}>{loading ? <><span className="spinner" /> 正在验证</> : <>登录并进入 <ArrowRight size={16} /></>}</Button></form><div className="login-form-foot"><span>© 2026 知笺</span></div></section></main>
+  const [currentYear] = useState(() => new Date().getFullYear())
+  return <main className="login-screen"><section className="login-story"><div className="login-brand"><BrandMark /><span>知笺</span></div><div className="login-story-copy"><span className="eyebrow"><BookOpen size={14} /> 让想法有处安放</span><h1>把零散的灵感，<br />慢慢写成自己的知识。</h1><p>一个安静、清晰的个人笔记空间。</p></div><div className="story-foot"><span className="story-line" /> 先记下来，再慢慢整理。</div></section><section className="login-form-wrap"><form className="login-form" onSubmit={(event) => { event.preventDefault(); onSubmit(username.trim(), password) }}><span className="form-kicker">个人知识库</span><h2>登录知笺</h2><label className="field-label" htmlFor="login-username">账号</label><input id="login-username" className="text-field" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required /><label className="field-label" htmlFor="login-password">密码</label><input id="login-password" className="text-field" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />{error && <p className="inline-error" role="alert">{error}</p>}<Button type="submit" className="login-submit" disabled={loading || !username.trim() || !password}>{loading ? <><span className="spinner" /> 正在验证</> : <>登录并进入 <ArrowRight size={16} /></>}</Button></form><div className="login-form-foot"><span>© {currentYear} 知笺</span></div></section></main>
 }
 
 function BrandMark() { return <img className="brand-mark" src="/logo-mark.svg" alt="" aria-hidden="true" /> }
@@ -630,22 +768,23 @@ function TimelinePage({ userName, notes, books, onOpen, onOpenChapter, onCreate 
   const hour = now.getHours()
   const greeting = hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
   const dateLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(now)
-  const noteRows = notes.map((item) => ({ id: item.id, title: noteExcerpt(item), excerpt: '', updatedAt: item.updatedAt, kind: '笔记', tags: item.tags, open: () => onOpen(item) }))
-  const chapterRows = books.flatMap((parent) => parent.chapters.map((item) => ({ id: item.id, title: item.title, excerpt: chapterExcerpt(item), updatedAt: item.updatedAt, kind: parent.title, tags: item.tags, open: () => onOpenChapter(parent, item) })))
-  const rows = [...noteRows, ...chapterRows].slice(0, period === '本周' ? 5 : 8)
-  return <div className="content-wrap timeline-page"><PageHeading eyebrow={dateLabel} title={`${greeting}，${userName || '朋友'}`} description="先记下今天的想法，再慢慢整理成知识。" action={<Button onClick={onCreate}><FilePlus2 size={15} /> 快速记一条</Button>} /><section className="overview-strip"><div className="overview-item"><span className="overview-icon mint"><FileText size={16} /></span><div><strong>{notes.length}</strong><small>条笔记</small></div></div><div className="overview-item"><span className="overview-icon blue"><BookOpen size={16} /></span><div><strong>{books.length}</strong><small>本知识书</small></div></div><div className="overview-item"><span className="overview-icon coral"><Tag size={16} /></span><div><strong>{new Set(notes.flatMap((item) => item.tags)).size}</strong><small>个笔记标签</small></div></div><div className="overview-note"><Sparkles size={15} /><span>好想法先记下来，再找时间整理。</span></div></section><div className="section-toolbar"><div><h2>最近活动</h2><span className="subtle-count">笔记与章节</span></div><div className="segment-control"><button className={period === '全部' ? 'selected' : ''} onClick={() => setPeriod('全部')}>全部</button><button className={period === '本周' ? 'selected' : ''} onClick={() => setPeriod('本周')}>本周</button></div></div>{rows.length ? <div className="timeline-list">{rows.map((item, index) => <button className={'timeline-row' + (item.kind === '笔记' ? ' timeline-row-note' : '')} key={item.kind + item.id} onClick={item.open}><span className={'timeline-marker ' + (item.kind === '笔记' ? 'mint' : 'blue')}>{item.kind === '笔记' ? <FileText size={15} /> : <BookOpen size={15} />}</span><span className="timeline-copy"><span className="timeline-meta">{index < 2 ? '今天' : '昨天'} <span className="meta-dot">·</span> {item.updatedAt} <span className="timeline-notebook">{item.kind}</span></span><strong>{item.title}</strong>{item.excerpt && <span className="timeline-excerpt">{item.excerpt}</span>}<span className="tag-row">{item.tags.map((tag) => <span className="tag-chip" key={tag}>#{tag}</span>)}</span></span><ArrowRight className="row-arrow" size={16} /></button>)}</div> : <EmptyState title="还没有内容" description="从页面上方快速记下一条想法。" />}<div className="timeline-end"><span /> 今天的记录从这里开始 <span /></div></div>
+  const noteRows = notes.map((item) => ({ id: item.id, title: noteExcerpt(item), excerpt: item.title ? item.body.trim().slice(0, 120) : '', updatedAt: item.updatedAt, timestamp: Date.parse(item.updatedAtISO ?? ''), kind: '笔记', tags: item.tags, open: () => onOpen(item) }))
+  const chapterRows = books.flatMap((parent) => parent.chapters.map((item) => ({ id: item.id, title: item.title, excerpt: chapterExcerpt(item), updatedAt: item.updatedAt, timestamp: Date.parse(item.updatedAtISO ?? ''), kind: parent.title, tags: item.tags, open: () => onOpenChapter(parent, item) })))
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7)).getTime()
+  const rows = [...noteRows, ...chapterRows].filter((item) => period === '全部' || (Number.isFinite(item.timestamp) && item.timestamp >= weekStart && item.timestamp <= now.getTime())).sort((a, b) => b.timestamp - a.timestamp).slice(0, 8)
+  return <div className="content-wrap timeline-page"><PageHeading eyebrow={dateLabel} title={`${greeting}，${userName || '朋友'}`} description="先记下今天的想法，再慢慢整理成知识。" action={<Button onClick={onCreate}><FilePlus2 size={15} /> 快速记一条</Button>} /><section className="overview-strip"><div className="overview-item"><span className="overview-icon mint"><FileText size={16} /></span><div><strong>{notes.length}</strong><small>条笔记</small></div></div><div className="overview-item"><span className="overview-icon blue"><BookOpen size={16} /></span><div><strong>{books.length}</strong><small>本知识书</small></div></div><div className="overview-item"><span className="overview-icon coral"><Tag size={16} /></span><div><strong>{new Set(notes.flatMap((item) => item.tags)).size}</strong><small>个笔记标签</small></div></div><div className="overview-note"><FileText size={15} /><span>好想法先记下来，再找时间整理。</span></div></section><div className="section-toolbar"><div><h2>最近活动</h2><span className="subtle-count">笔记与章节</span></div><div className="segment-control"><button className={period === '全部' ? 'selected' : ''} onClick={() => setPeriod('全部')}>全部</button><button className={period === '本周' ? 'selected' : ''} onClick={() => setPeriod('本周')}>本周</button></div></div>{rows.length ? <div className="timeline-list">{rows.map((item) => <button className={'timeline-row' + (item.kind === '笔记' ? ' timeline-row-note' : '')} key={item.kind + item.id} onClick={item.open}><span className={'timeline-marker ' + (item.kind === '笔记' ? 'mint' : 'blue')}>{item.kind === '笔记' ? <FileText size={15} /> : <BookOpen size={15} />}</span><span className="timeline-copy"><span className="timeline-meta">{item.updatedAt} <span className="timeline-notebook">{item.kind}</span></span><strong>{item.title}</strong>{item.excerpt && <span className="timeline-excerpt">{item.excerpt}</span>}<span className="tag-row">{item.tags.map((tag) => <span className="tag-chip" key={tag}>#{tag}</span>)}</span></span><ArrowRight className="row-arrow" size={16} /></button>)}</div> : <EmptyState title="还没有内容" description="从页面上方快速记下一条想法。" />}<div className="timeline-end"><span /> 今天的记录从这里开始 <span /></div></div>
 }
 
-function NotesPage({ notes, query, onQuery, onOpen, onDelete, onCreate }: { notes: Note[]; query: string; onQuery: (value: string) => void; onOpen: (note: Note) => void; onDelete: (id: string) => void; onCreate: () => void }) {
-  return <div className="content-wrap notes-page"><PageHeading eyebrow="轻量记录，随时回看" title="我的笔记" description="不必先分类，把脑海里的想法记下来。" action={<Button onClick={onCreate}><Plus size={15} /> 快速记一条</Button>} /><div className="notes-controls notes-only-controls"><span className="list-summary"><FileText size={15} /> {notes.length} 条笔记</span><label className="inline-search"><Search size={15} /><input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="筛选笔记" /></label></div>{notes.length ? <div className="memo-list">{notes.map((item) => <article className="memo-row" key={item.id}><div className="memo-row-header"><span className="memo-time">{item.updatedAt}</span><Button variant="ghost" size="icon-sm" className="memo-delete-button" aria-label="删除笔记" title="删除笔记" onClick={() => onDelete(item.id)}><Trash2 size={15} /></Button></div><button className="memo-open" onClick={() => onOpen(item)} aria-label={'打开笔记：' + noteExcerpt(item)}><span className="memo-body"><span className="note-content-preview">{noteExcerpt(item)}</span>{item.tags.length > 0 && <span className="tag-row">{item.tags.map((tag) => <span className="tag-chip" key={tag}>#{tag}</span>)}</span>}</span><ArrowRight size={15} /></button></article>)}</div> : <EmptyState title={query ? '没有找到匹配笔记' : '还没有笔记'} description={query ? '试试其他关键词，或清除筛选。' : '先记下一条想法，整理可以稍后再做。'} action={query ? <Button variant="outline" onClick={() => onQuery('')}>清除筛选</Button> : undefined} />}</div>
+function NotesPage({ notes, total, query, onQuery, onOpen, onDelete, onCreate, more, loadingMore, onMore }: { notes: Note[]; total: number; query: string; onQuery: (value: string) => void; onOpen: (note: Note) => void; onDelete: (id: string) => void; onCreate: () => void; more: boolean; loadingMore: boolean; onMore: () => void }) {
+  return <div className="content-wrap notes-page"><PageHeading eyebrow="轻量记录，随时回看" title="我的笔记" description="不必先分类，把脑海里的想法记下来。" action={<Button onClick={onCreate}><Plus size={15} /> 快速记一条</Button>} /><div className="notes-controls notes-only-controls"><span className="list-summary"><FileText size={15} /> {notes.length} / {total} 条笔记</span><label className="inline-search"><Search size={15} /><input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="筛选笔记" /></label></div>{notes.length ? <div className="memo-list">{notes.map((item) => <article className="memo-row" key={item.id}><div className="memo-row-header"><span className="memo-time">{item.updatedAt}</span><Button variant="ghost" size="icon-sm" className="memo-delete-button" aria-label="删除笔记" title="删除笔记" onClick={() => onDelete(item.id)}><Trash2 size={15} /></Button></div><button className="memo-open" onClick={() => onOpen(item)} aria-label={'打开笔记：' + noteExcerpt(item)}><span className="memo-body"><strong className="note-content-preview">{noteExcerpt(item)}</strong>{item.title && item.body.trim() && <span className="note-content-preview">{item.body.trim()}</span>}{item.tags.length > 0 && <span className="tag-row">{item.tags.map((tag) => <span className="tag-chip" key={tag}>#{tag}</span>)}</span>}</span><ArrowRight size={15} /></button></article>)}</div> : <EmptyState title={query ? '没有找到匹配笔记' : '还没有笔记'} description={query ? '试试其他关键词，或清除筛选。' : '先记下一条想法，整理可以稍后再做。'} action={query ? <Button variant="outline" onClick={() => onQuery('')}>清除筛选</Button> : undefined} />}{more && <div className="list-load-more"><Button variant="outline" onClick={onMore} disabled={loadingMore}>{loadingMore ? '正在加载' : '加载更多笔记'}</Button></div>}</div>
 }
 
-function NoteEditorPage({ note, onBody, onAddTag, onBack, onSave, onDelete }: { note: Note; onBody: (value: string) => void; onAddTag: (value: string) => Promise<void>; onBack: () => void; onSave: () => void; onDelete: () => void }) {
-  return <div className="note-editor-page"><div className="note-editor-topline"><button className="back-link" onClick={onBack}><ArrowLeft size={15} /> 全部笔记</button><div className="editor-state"><span className="saved-dot" /> 纯文本速记</div><div className="editor-actions"><Button size="sm" onClick={onSave}><Check size={14} /> 完成</Button><Button variant="ghost" size="icon-sm" className="note-delete-button" aria-label="删除笔记" title="删除笔记" onClick={onDelete}><Trash2 size={16} /></Button></div></div><section className="memo-paper"><div className="memo-paper-meta"><FileText size={14} /><span>个人笔记</span><span>·</span><span>{note.updatedAt}</span></div><textarea autoFocus className="memo-textarea" aria-label="笔记正文" placeholder="写下此刻想到的事……" value={note.body} onChange={(event) => onBody(event.target.value)} /><div className="memo-editor-footer"><TagInput tags={note.tags} onAdd={onAddTag} /><span>{note.body.length} 字 · 纯文本</span></div></section></div>
+function NoteEditorPage({ note, onTitle, onBody, onAddTag, onBack, onSave, onDelete }: { note: Note; onTitle: (value: string) => void; onBody: (value: string) => void; onAddTag: (value: string) => Promise<void>; onBack: () => void; onSave: () => void; onDelete: () => void }) {
+  return <div className="note-editor-page"><div className="note-editor-topline"><button className="back-link" onClick={onBack}><ArrowLeft size={15} /> 全部笔记</button><div className="editor-state"><span className="saved-dot" /> 纯文本速记</div><div className="editor-actions"><Button size="sm" onClick={onSave}><Check size={14} /> 完成</Button><Button variant="ghost" size="icon-sm" className="note-delete-button" aria-label="删除笔记" title="删除笔记" onClick={onDelete}><Trash2 size={16} /></Button></div></div><section className="memo-paper"><div className="memo-paper-meta"><FileText size={14} /><span>个人笔记</span><span>·</span><span>{note.updatedAt}</span></div><input className="memo-title-input" aria-label="笔记标题" placeholder="添加标题" value={note.title} onChange={(event) => onTitle(event.target.value)} /><textarea autoFocus className="memo-textarea" aria-label="笔记正文" placeholder="写下此刻想到的事……" value={note.body} onChange={(event) => onBody(event.target.value)} /><div className="memo-editor-footer"><TagInput tags={note.tags} onAdd={onAddTag} /><span>{note.body.length} 字 · 纯文本</span></div></section></div>
 }
 
-function BooksPage({ books, query, onQuery, onOpen, onDelete, onCreate }: { books: Book[]; query: string; onQuery: (value: string) => void; onOpen: (book: Book) => void; onDelete: (book: Book) => void; onCreate: () => void }) {
-  return <div className="content-wrap books-page"><PageHeading eyebrow="按主题编成一本本书" title="知识书架" description="以主题汇成书，沿章节继续阅读。" action={<Button onClick={onCreate}><Plus size={15} /> 新建书籍</Button>} /><div className="books-toolbar"><span className="list-summary"><BookOpen size={15} /> {books.length} 本书</span><label className="inline-search"><Search size={15} /><input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="搜索书籍" /></label></div>{books.length ? <div className="books-grid">{books.map((item) => <article className="book-card" key={item.id}><button className="book-card-open" onClick={() => onOpen(item)} aria-label={'打开书籍：' + item.title}><BookCover cover={item.cover} title={item.title} /><span className="book-card-copy"><strong>{item.title}</strong><small>{item.description}</small><span className="book-card-tags">{item.tags.slice(0, 3).map((tag) => <i key={tag}>#{tag}</i>)}</span><span className="book-card-meta">{item.chapters.length} 个章节 <i>·</i> 更新于 {item.updatedAt}</span></span><ArrowRight size={16} className="book-card-arrow" /></button><Button variant="ghost" size="icon-sm" className="book-card-delete" aria-label={'删除书籍：' + item.title} title="删除书籍" onClick={() => onDelete(item)}><Trash2 size={15} /></Button></article>)}</div> : <EmptyState title={query ? '没有找到书籍' : '书架还是空的'} description={query ? '试试其他书名，或清除搜索。' : '点击页面上方新建一本知识书。'} action={query ? <Button variant="outline" onClick={() => onQuery('')}>清除搜索</Button> : undefined} />}</div>
+function BooksPage({ books, total, query, onQuery, onOpen, onDelete, onCreate, more, loadingMore, onMore }: { books: Book[]; total: number; query: string; onQuery: (value: string) => void; onOpen: (book: Book) => void; onDelete: (book: Book) => void; onCreate: () => void; more: boolean; loadingMore: boolean; onMore: () => void }) {
+  return <div className="content-wrap books-page"><PageHeading eyebrow="按主题编成一本本书" title="知识书架" description="以主题汇成书，沿章节继续阅读。" action={<Button onClick={onCreate}><Plus size={15} /> 新建书籍</Button>} /><div className="books-toolbar"><span className="list-summary"><BookOpen size={15} /> {books.length} / {total} 本书</span><label className="inline-search"><Search size={15} /><input value={query} onChange={(event) => onQuery(event.target.value)} placeholder="搜索书籍" /></label></div>{books.length ? <div className="books-grid">{books.map((item) => <article className="book-card" key={item.id}><button className="book-card-open" onClick={() => onOpen(item)} aria-label={'打开书籍：' + item.title}><BookCover cover={item.cover} title={item.title} /><span className="book-card-copy"><strong>{item.title}</strong><small>{item.description}</small><span className="book-card-tags">{item.tags.slice(0, 3).map((tag) => <i key={tag}>#{tag}</i>)}</span><span className="book-card-meta">{item.chapters.length} 个章节 <i>·</i> 更新于 {item.updatedAt}</span></span><ArrowRight size={16} className="book-card-arrow" /></button><Button variant="ghost" size="icon-sm" className="book-card-delete" aria-label={'删除书籍：' + item.title} title="删除书籍" onClick={() => onDelete(item)}><Trash2 size={15} /></Button></article>)}</div> : <EmptyState title={query ? '没有找到书籍' : '书架还是空的'} description={query ? '试试其他书名，或清除搜索。' : '点击页面上方新建一本知识书。'} action={query ? <Button variant="outline" onClick={() => onQuery('')}>清除搜索</Button> : undefined} />}{more && <div className="list-load-more"><Button variant="outline" onClick={onMore} disabled={loadingMore}>{loadingMore ? '正在加载' : '加载更多书籍'}</Button></div>}</div>
 }
 
 function BookCover({ cover, title, large = false }: { cover: string; title: string; large?: boolean }) {
@@ -782,21 +921,35 @@ function ChapterReaderPage({ book, chapter, onBack, onReadChapter }: { book: Boo
   </main>
 }
 
-function SearchPage({ notes, books, chapters, query, onQuery, onNote, onBook, onChapter, onCommand }: { notes: Note[]; books: Book[]; chapters: { book: Book; chapter: Chapter }[]; query: string; onQuery: (value: string) => void; onNote: (note: Note) => void; onBook: (book: Book) => void; onChapter: (book: Book, chapter: Chapter) => void; onCommand: () => void }) {
+function SearchPage({ notes, books, chapters, query, onQuery, onNote, onBook, onChapter, onCommand, more, loadingMore, onMore }: { notes: Note[]; books: Book[]; chapters: { book: Book; chapter: Chapter }[]; query: string; onQuery: (value: string) => void; onNote: (note: Note) => void; onBook: (book: Book) => void; onChapter: (book: Book, chapter: Chapter) => void; onCommand: () => void; more: boolean; loadingMore: boolean; onMore: () => void }) {
   const total = notes.length + books.length + chapters.length
-  return <div className="content-wrap search-page"><PageHeading eyebrow="跨内容查找" title="搜索知笺" description="同时搜索速记、书籍、章节和标签。" /><div className="search-box-large"><Search size={19} /><input autoFocus value={query} onChange={(event) => onQuery(event.target.value)} placeholder="试试搜索“写作”或“长期主义”" /><button className="search-command-hint" onClick={onCommand}><Command size={13} /> K</button></div><div className="search-hints"><span>试试</span>{['写作', '设计', '阅读', '观察'].map((item) => <button key={item} onClick={() => onQuery(item)}>{item}</button>)}</div><div className="search-results-head"><h2>{query ? '搜索结果' : '最近内容'}</h2><span>{total} 条内容</span></div>{total ? <div className="search-results">{notes.map((item) => <button className="search-result-row" key={item.id} onClick={() => onNote(item)}><span className="note-type-icon mint"><FileText size={16} /></span><span className="search-result-copy"><strong className="note-content-preview">{noteExcerpt(item)}</strong><span className="search-result-meta">笔记 · {item.tags.map((tag) => '#' + tag).join(' ')}</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}{books.map((item) => <button className="search-result-row" key={item.id} onClick={() => onBook(item)}><span className="note-type-icon blue"><BookOpen size={16} /></span><span className="search-result-copy"><strong>{item.title}</strong><small>{item.description}</small><span className="search-result-meta">知识书 · {item.chapters.length} 个章节</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}{chapters.map(({ book: parent, chapter: item }) => <button className="search-result-row" key={item.id} onClick={() => onChapter(parent, item)}><span className="note-type-icon coral"><FileText size={16} /></span><span className="search-result-copy"><strong>{item.title}</strong><small>{chapterExcerpt(item)}</small><span className="search-result-meta">{parent.title} · 章节</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}</div> : <EmptyState title="没有找到结果" description="换一个关键词，或清除搜索后浏览内容。" action={<Button variant="outline" onClick={() => onQuery('')}>清除关键词</Button>} />}<div className="search-note"><Command size={14} /><span>按 <kbd>⌘ K</kbd> 随时打开命令面板</span></div></div>
+  return <div className="content-wrap search-page"><PageHeading eyebrow="跨内容查找" title="搜索知笺" description="同时搜索速记、书籍、章节和标签。" /><div className="search-box-large"><Search size={19} /><input autoFocus value={query} onChange={(event) => onQuery(event.target.value)} placeholder="试试搜索“写作”或“长期主义”" /><button className="search-command-hint" onClick={onCommand}><Command size={13} /> K</button></div><div className="search-hints"><span>试试</span>{['写作', '设计', '阅读', '观察'].map((item) => <button key={item} onClick={() => onQuery(item)}>{item}</button>)}</div><div className="search-results-head"><h2>{query ? '搜索结果' : '最近内容'}</h2><span>{total} 条内容</span></div>{total ? <div className="search-results">{notes.map((item) => <button className="search-result-row" key={item.id} onClick={() => onNote(item)}><span className="note-type-icon mint"><FileText size={16} /></span><span className="search-result-copy"><strong className="note-content-preview">{noteExcerpt(item)}</strong><span className="search-result-meta">笔记 · {item.tags.map((tag) => '#' + tag).join(' ')}</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}{books.map((item) => <button className="search-result-row" key={item.id} onClick={() => onBook(item)}><span className="note-type-icon blue"><BookOpen size={16} /></span><span className="search-result-copy"><strong>{item.title}</strong><small>{item.description}</small><span className="search-result-meta">知识书 · {item.chapterCount} 个章节</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}{chapters.map(({ book: parent, chapter: item }) => <button className="search-result-row" key={item.id} onClick={() => onChapter(parent, item)}><span className="note-type-icon coral"><FileText size={16} /></span><span className="search-result-copy"><strong>{item.title}</strong><small>{chapterExcerpt(item)}</small><span className="search-result-meta">{parent.title} · 章节</span></span><span className="search-result-date">{item.updatedAt}<ArrowRight size={14} /></span></button>)}</div> : <EmptyState title="没有找到结果" description="换一个关键词，或清除搜索后浏览内容。" action={<Button variant="outline" onClick={() => onQuery('')}>清除关键词</Button>} />}{more && <div className="list-load-more"><Button variant="outline" disabled={loadingMore} onClick={onMore}>{loadingMore ? '正在加载' : '继续搜索更多内容'}</Button></div>}<div className="search-note"><Command size={14} /><span>按 <kbd>⌘ K</kbd> 随时打开命令面板</span></div></div>
 }
 
-function TagsPage({ notes, books, onNote, onBook, onChapter }: { notes: Note[]; books: Book[]; onNote: (note: Note) => void; onBook: (book: Book) => void; onChapter: (book: Book, chapter: Chapter) => void }) {
+function TagsPage({ onNote, onBook, onChapter }: { onNote: (note: Note) => void; onBook: (book: Book) => void; onChapter: (book: Book, chapter: Chapter) => void }) {
   const [selected, setSelected] = useState<string | null>(null)
+  const [notes, setNotes] = useState<Note[]>([])
+  const [books, setBooks] = useState<Book[]>([])
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  useEffect(() => {
+    let active = true
+    void api.loadCompleteWorkspace().then((workspace) => {
+      if (!active) return
+      setNotes(workspace.notes)
+      setBooks(workspace.books)
+      setStatus('ready')
+    }).catch(() => { if (active) setStatus('error') })
+    return () => { active = false }
+  }, [])
+  if (status === 'loading') return <main className="workspace-state"><span className="spinner" /> 正在加载标签</main>
+  if (status === 'error') return <main className="workspace-state"><div className="workspace-state-panel"><h1>无法加载标签</h1><p>请检查本地服务后重试。</p></div></main>
   const items = [...notes.flatMap((note) => note.tags.map((tag) => ({ tag, title: noteExcerpt(note), detail: noteExcerpt(note), open: () => onNote(note), type: '笔记' }))), ...books.flatMap((book) => [...book.tags.map((tag) => ({ tag, title: book.title, detail: book.description, open: () => onBook(book), type: '书籍' })), ...book.chapters.flatMap((chapter) => chapter.tags.map((tag) => ({ tag, title: chapter.title, detail: book.title + ' · ' + chapterExcerpt(chapter), open: () => onChapter(book, chapter), type: '章节' })))])]
   const counts = Array.from(new Set(items.map((item) => item.tag))).map((tag) => ({ tag, count: items.filter((item) => item.tag === tag).length }))
   const selectedItems = items.filter((item) => item.tag === selected)
   return <div className="content-wrap tags-page"><PageHeading eyebrow="跨笔记与知识书整理" title="标签" description="把速记和章节按主题连在一起。" /><div className="tags-layout"><section className="tag-index"><div className="section-toolbar"><div><h2>所有标签</h2><span className="subtle-count">{counts.length} 个主题</span></div></div>{counts.length ? <div className="tag-index-list">{counts.map(({ tag, count }, index) => <button className={'tag-index-row' + (selected === tag ? ' selected' : '')} key={tag} onClick={() => setSelected(tag)}><span className={'tag-color tag-color-' + (index % 5)}><Hash size={14} /></span><strong>{tag}</strong><span>{count} 项</span><ArrowRight size={14} /></button>)}</div> : <EmptyState title="还没有标签" description="在笔记或章节中添加标签后，会显示在这里。" />}</section><section className="tag-detail">{selected ? <><div className="tag-detail-heading"><span className="tag-color tag-color-2"><Hash size={15} /></span><div><p className="page-eyebrow">标签内容</p><h2>{selected}</h2></div><span className="tag-detail-count">{selectedItems.length} 项内容</span></div><div className="tag-note-list">{selectedItems.map((item, index) => <button className="tag-note-row" key={item.type + item.title + index} onClick={item.open}><FileText size={16} /><span><strong>{item.title}</strong><small>{item.type} · {item.detail}</small></span><ArrowRight size={14} /></button>)}</div></> : <div className="tag-detail-empty"><span className="empty-icon"><Tag size={20} /></span><h3>选择一个标签</h3><p>查看关联的笔记与章节。</p></div>}</section></div></div>
 }
 
-function SettingsPage({ darkMode, compactMode, setCompactMode, landingPage, setLandingPage, noteCount, books, lastBackupAt, tab, setTab, onExport, onImport, importError, onFile, importRef }: { darkMode: boolean; compactMode: boolean; setCompactMode: (value: boolean | ((current: boolean) => boolean)) => void; landingPage: LandingPage; setLandingPage: (value: LandingPage) => void; noteCount: number; books: Book[]; lastBackupAt: string; tab: 'general' | 'transfer'; setTab: (value: 'general' | 'transfer') => void; onExport: () => void; onImport: () => void; importError: string; onFile: (file?: File) => void; importRef: RefObject<HTMLInputElement | null> }) {
-  const chapterCount = books.reduce((count, book) => count + book.chapters.length, 0)
+function SettingsPage({ darkMode, compactMode, setCompactMode, landingPage, setLandingPage, noteCount, bookCount, chapterCount, lastBackupAt, tab, setTab, onExport, onImport, importError, onFile, importRef }: { darkMode: boolean; compactMode: boolean; setCompactMode: (value: boolean | ((current: boolean) => boolean)) => void; landingPage: LandingPage; setLandingPage: (value: LandingPage) => void; noteCount: number; bookCount: number; chapterCount: number; lastBackupAt: string; tab: 'general' | 'transfer'; setTab: (value: 'general' | 'transfer') => void; onExport: () => void; onImport: () => void; importError: string; onFile: (file?: File) => void; importRef: RefObject<HTMLInputElement | null> }) {
   const backupLabel = lastBackupAt
     ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(lastBackupAt))
     : '尚未导出'
@@ -826,7 +979,7 @@ function SettingsPage({ darkMode, compactMode, setCompactMode, landingPage, setL
       <div className="transfer-intro"><span className="transfer-icon"><Archive size={19} /></span><div><h2>本地内容备份</h2><p>导出的 JSON 包含笔记、书籍、章节、生活记录和已上传图片。</p></div></div>
       <div className="settings-data-summary" aria-label="当前内容数量">
         <div><span>笔记</span><strong>{noteCount}</strong></div>
-        <div><span>知识书</span><strong>{books.length}</strong></div>
+        <div><span>知识书</span><strong>{bookCount}</strong></div>
         <div><span>章节</span><strong>{chapterCount}</strong></div>
       </div>
       <div className="settings-backup-status"><span><History size={15} /> 最近导出</span><strong>{backupLabel}</strong></div>
@@ -850,7 +1003,7 @@ function AppDialog({ state, onConfirm, onClose }: { state: AppDialogState | null
           </div>
           <Dialog.Title className="app-dialog-title">{state.title}</Dialog.Title>
           <Dialog.Description className="app-dialog-description">{state.description}</Dialog.Description>
-          <div className="app-dialog-actions"><Button type="button" variant="outline" onClick={onClose}>取消</Button><Button type="submit" variant={state.destructive ? 'destructive' : 'default'}>{state.confirmLabel}</Button></div>
+          <div className="app-dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{state.onDiscard ? '继续编辑' : '取消'}</Button>{state.onDiscard && <Button type="button" variant="destructive" onClick={state.onDiscard}>{state.discardLabel || '放弃'}</Button>}<Button type="submit" variant={state.destructive ? 'destructive' : 'default'}>{state.confirmLabel}</Button></div>
         </form>
       </Dialog.Popup>
     </Dialog.Portal>}

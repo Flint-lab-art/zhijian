@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, FileText, ImagePlus, Plus,
-  Search, Settings2, Sparkles, Tag, X,
+  ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, FileText, ImagePlus, LayoutGrid, Moon, Plus,
+  Search, Sun, Tag, X,
 } from 'lucide-react'
 import './MobilePreview.css'
 
@@ -26,7 +26,7 @@ const sampleChapters: Record<string, string[]> = {
 }
 
 const tabs: { id: MobileTab; label: string; icon: typeof FileText }[] = [
-  { id: 'home', label: '首页', icon: Sparkles },
+  { id: 'home', label: '首页', icon: LayoutGrid },
   { id: 'notes', label: '笔记', icon: FileText },
   { id: 'life', label: '生活', icon: ImagePlus },
   { id: 'books', label: '书架', icon: BookOpen },
@@ -34,12 +34,18 @@ const tabs: { id: MobileTab; label: string; icon: typeof FileText }[] = [
 
 export default function MobilePreview() {
   const [tab, setTab] = useState<MobileTab>('home')
+  const [darkMode, setDarkMode] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const [createOpen, setCreateOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [toast, setToast] = useState('')
   const [readingBook, setReadingBook] = useState<string | null>(null)
   const [readingChapter, setReadingChapter] = useState<string | null>(null)
+  const [today] = useState(() => new Date())
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const formatDate = (date: Date) => new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(date)
+  const greeting = today.getHours() < 11 ? '早上好' : today.getHours() < 14 ? '中午好' : today.getHours() < 18 ? '下午好' : '晚上好'
   const [notes, setNotes] = useState(sampleNotes)
   const visibleNotes = useMemo(() => notes.filter((note) => (note.title + note.text + note.tags.join(' ')).toLowerCase().includes(query.toLowerCase())), [notes, query])
   const pageTitle = tab === 'home' ? '知笺' : tabs.find((item) => item.id === tab)?.label
@@ -52,12 +58,12 @@ export default function MobilePreview() {
     window.setTimeout(() => setToast(''), 1800)
   }
 
-  return <main className="mobile-preview">
+  return <main className={'mobile-preview' + (darkMode ? ' dark' : '')}>
     <header className="mp-topbar">
       <div className="mp-brand"><span className="mp-brand-mark">笺</span><strong>{pageTitle}</strong></div>
       <div className="mp-top-actions">
         <button type="button" aria-label={searchOpen ? '关闭搜索' : '搜索'} onClick={() => { setSearchOpen((open) => !open); setQuery('') }}>{searchOpen ? <X size={20} /> : <Search size={20} />}</button>
-        <button type="button" aria-label="更多设置" onClick={() => setToast('设置入口原型')}><Settings2 size={19} /></button>
+        <button type="button" aria-label={darkMode ? '切换浅色模式' : '切换深色模式'} title={darkMode ? '切换浅色模式' : '切换深色模式'} onClick={() => setDarkMode((active) => !active)}>{darkMode ? <Sun size={19} /> : <Moon size={19} />}</button>
       </div>
     </header>
 
@@ -65,7 +71,7 @@ export default function MobilePreview() {
 
     <section className="mp-content">
       {tab === 'home' && <>
-        <div className="mp-greeting"><p>2027 年 1 月 1 日 · 星期五</p><h1>早上好，今天想记点什么？</h1></div>
+        <div className="mp-greeting"><p>{new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(today)}</p><h1>{greeting}，今天想记点什么？</h1></div>
         <button type="button" className="mp-quick-capture" onClick={() => setCreateOpen(true)}><span className="mp-capture-icon"><Plus size={20} /></span><span><strong>写下一条想法</strong><small>先记下来，整理可以稍后再做</small></span><ArrowRight size={18} /></button>
         <div className="mp-section-heading"><div><h2>最近记录</h2><span>按最近更新时间排列</span></div><button type="button" onClick={() => setTab('notes')}>全部 <ArrowRight size={14} /></button></div>
         <div className="mp-note-list">{visibleNotes.slice(0, 3).map((note, index) => <NoteRow key={note.title + index} note={note} />)}</div>
@@ -80,9 +86,9 @@ export default function MobilePreview() {
 
       {tab === 'life' && <>
         <div className="mp-page-intro"><p>把日常留在这里</p><h1>生活记录</h1><span>按时间慢慢回看</span></div>
-        <div className="mp-day-label"><CalendarDays size={16} /><strong>今天</strong><span>1 月 1 日，星期五</span></div>
+        <div className="mp-day-label"><CalendarDays size={16} /><strong>今天</strong><span>{formatDate(today)}</span></div>
         <article className="mp-life-entry"><div className="mp-life-time">09:15 <span>上午</span></div><p>新的一年，从把节奏放慢一点开始。早上出门走了一圈，阳光很好。</p><div className="mp-life-photo"><ImagePlus size={20} /><span>照片预览区域</span></div><span className="mp-life-place">⌖ 家附近</span></article>
-        <div className="mp-day-label mp-yesterday"><CalendarDays size={16} /><strong>昨天</strong><span>12 月 31 日，星期四</span></div>
+        <div className="mp-day-label mp-yesterday"><CalendarDays size={16} /><strong>昨天</strong><span>{formatDate(yesterday)}</span></div>
         <article className="mp-life-entry"><div className="mp-life-time">20:30 <span>晚上</span></div><p>整理了今年的几条笔记，留下来的比想象中更有用。</p></article>
       </>}
 
@@ -106,7 +112,7 @@ export default function MobilePreview() {
       {tabs.slice(2).map((item) => <TabButton key={item.id} item={item} active={tab === item.id} onClick={() => setTab(item.id)} />)}
     </nav>
 
-    {createOpen && <div className="mp-sheet-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false) }}><section className="mp-sheet" role="dialog" aria-modal="true" aria-labelledby="mp-sheet-title"><div className="mp-sheet-head"><div><p>快速开始</p><h2 id="mp-sheet-title">记下这一刻</h2></div><button type="button" aria-label="关闭" onClick={() => setCreateOpen(false)}><X size={20} /></button></div><button type="button" className="mp-create-option" onClick={addSampleNote}><span className="mp-option-icon note"><FileText size={19} /></span><span><strong>快速记笔记</strong><small>写下一句话或一个想法</small></span><ArrowRight size={17} /></button><button type="button" className="mp-create-option" onClick={() => { setTab('life'); setCreateOpen(false); setToast('已打开生活记录原型'); window.setTimeout(() => setToast(''), 1800) }}><span className="mp-option-icon life"><ImagePlus size={19} /></span><span><strong>记录生活</strong><small>添加文字、地点和照片</small></span><ArrowRight size={17} /></button></section></div>}
+    {createOpen && <div className="mp-sheet-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false) }}><section className="mp-sheet" role="dialog" aria-modal="true" aria-labelledby="mp-sheet-title"><div className="mp-sheet-head"><div><p>快速开始</p><h2 id="mp-sheet-title">记下这一刻</h2></div><button type="button" aria-label="关闭" onClick={() => setCreateOpen(false)}><X size={20} /></button></div><button type="button" className="mp-create-option" onClick={addSampleNote}><span className="mp-option-icon note"><FileText size={19} /></span><span><strong>快速记笔记</strong><small>写下一句话或一个想法</small></span><ArrowRight size={17} /></button><button type="button" className="mp-create-option" onClick={() => { setTab('life'); setCreateOpen(false); setToast('已打开生活记录'); window.setTimeout(() => setToast(''), 1800) }}><span className="mp-option-icon life"><ImagePlus size={19} /></span><span><strong>记录生活</strong><small>添加文字、地点和照片</small></span><ArrowRight size={17} /></button></section></div>}
     {toast && <div className="mp-toast"><Check size={15} />{toast}</div>}
   </main>
 }

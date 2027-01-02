@@ -45,8 +45,8 @@
 
 .book-cover-photo { padding: 0; background: #273c32; color: #fff; box-shadow: none; }
 .book-cover-photo > img { position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.book-cover-photo::after { position: absolute; z-index: 0; inset: 48% 0 0; background: rgba(10, 18, 14, .58); content: ''; }
-.book-cover-photo .book-cover-spine { z-index: 1; background: rgba(255, 255, 255, .24); }
+.book-cover-photo::after { display: none; }
+.book-cover-photo .book-cover-spine { display: none; }
 .book-cover-photo .book-cover-name { position: absolute; z-index: 1; right: 12px; bottom: 24px; left: 22px; max-width: none; color: #fff; text-align: left; }
 .book-cover-photo .book-cover-mark { z-index: 1; color: #fff; }
 .book-nav-mark.image { background-color: var(--muted); background-position: center; background-size: cover; box-shadow: none; }

@@ -59,12 +59,12 @@ func (s *Server) uploadCover(c *gin.Context) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "cover image must be 10 MB or smaller"})
 		return
 	}
-	contentType := http.DetectContentType(data)
-	extension, ok := coverExtension(contentType)
+	contentType, ok := validateImage(data)
 	if !ok {
 		badRequest(c, "cover image must be JPG, PNG, or WebP")
 		return
 	}
+	extension, _ := coverExtension(contentType)
 	if err := os.MkdirAll(s.coverDir, 0o750); err != nil {
 		fail(c, err)
 		return

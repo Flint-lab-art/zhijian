@@ -12,14 +12,15 @@ type Note struct {
 }
 
 type Book struct {
-	ID          uint      `json:"id" gorm:"primaryKey"`
-	Title       string    `json:"title" gorm:"size:300;not null"`
-	Description string    `json:"description" gorm:"type:text"`
-	Cover       string    `json:"cover" gorm:"type:text"`
-	Tags        []string  `json:"tags" gorm:"serializer:json;type:text"`
-	Chapters    []Chapter `json:"chapters,omitempty" gorm:"foreignKey:BookID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID           uint      `json:"id" gorm:"primaryKey"`
+	Title        string    `json:"title" gorm:"size:300;not null"`
+	Description  string    `json:"description" gorm:"type:text"`
+	Cover        string    `json:"cover" gorm:"type:text"`
+	Tags         []string  `json:"tags" gorm:"serializer:json;type:text"`
+	Chapters     []Chapter `json:"chapters,omitempty" gorm:"foreignKey:BookID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	ChapterCount int64     `json:"chapter_count,omitempty" gorm:"->;-:migration"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type Chapter struct {

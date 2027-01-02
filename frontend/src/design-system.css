@@ -484,6 +484,33 @@ button[data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
   font-size: 15px;
 }
 
+@media (max-width: 700px) {
+  .app-shell .page-description,
+  .app-shell .timeline-excerpt,
+  .app-shell .book-card-copy small {
+    font-size: 12px;
+  }
+
+  .app-shell .timeline-meta,
+  .app-shell .book-card-meta {
+    font-size: 11px;
+  }
+
+  .app-shell .timeline-copy > strong,
+  .app-shell .book-card-copy strong {
+    font-size: 14px;
+  }
+
+  .app-shell .book-card-open {
+    min-height: 88px;
+    touch-action: manipulation;
+  }
+
+  .app-shell .book-card:active {
+    transform: translateY(0);
+  }
+}
+
 .app-shell .setting-copy strong,
 .app-shell .book-create-field > span,
 .app-shell .form-kicker,

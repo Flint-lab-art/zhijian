@@ -178,7 +178,7 @@ export default function LifePage({ composerOpen, onComposerOpenChange }: { compo
   return <div className="content-wrap life-page">
     <header className="life-heading">
       <div><p className="page-eyebrow">日常 · 此刻 · 回望</p><h1>生活记录</h1><p className="page-description">把生活留在发生的时间里。</p></div>
-      {!window.matchMedia('(max-width: 700px)').matches && <Button onClick={() => { onComposerOpenChange(true); setError('') }}><Plus size={15} /> 记录此刻</Button>}
+      <Button onClick={() => { onComposerOpenChange(true); setError('') }}><Plus size={15} /> 记录此刻</Button>
     </header>
 
     {composerOpen && <section className="life-composer" aria-label="新建生活记录">

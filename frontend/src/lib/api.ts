@@ -1,8 +1,10 @@
 export type Note = {
   id: string
+  title: string
   body: string
   tags: string[]
   updatedAt: string
+  updatedAtISO?: string
 }
 
 export type Chapter = {
@@ -12,6 +14,7 @@ export type Chapter = {
   body: string
   tags: string[]
   updatedAt: string
+  updatedAtISO?: string
 }
 
 export type Book = {
@@ -22,12 +25,15 @@ export type Book = {
   tags: string[]
   updatedAt: string
   chapters: Chapter[]
+  chapterCount?: number
   coverData?: string
 }
 
 export type LifePhoto = { url: string; alt: string; data?: string }
 export type LifeRecord = { id: string; occurredAt: string; text: string; place: string; photos: LifePhoto[] }
 export type LifeRecordPage = { items: LifeRecord[]; nextCursor?: string }
+
+const maxImportPayloadBytes = 64 * 1024 * 1024
 
 type NoteRecord = {
   id: number
@@ -53,8 +59,10 @@ type BookRecord = {
   cover: string
   tags: string[] | null
   updated_at: string
-  chapters: ChapterRecord[] | null
+  chapter_count?: number
+  chapters?: ChapterRecord[] | null
 }
+type ListPage<T> = { items: T[]; total: number; chapter_total?: number }
 
 export type WorkspaceBackup = {
   app: 'zhijian'
@@ -87,18 +95,17 @@ function displayTime(value: string) {
 }
 
 function toNote(record: NoteRecord): Note {
-  const body = [record.title, record.body].filter(Boolean).join('\n\n')
-  return { id: String(record.id), body, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
+  return { id: String(record.id), title: record.title || '', body: record.body, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at), updatedAtISO: record.updated_at }
 }
 
 function toChapter(record: ChapterRecord): Chapter {
-  return { id: String(record.id), parentId: record.parent_id == null ? null : String(record.parent_id), title: record.title, body: record.content_html, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at) }
+  return { id: String(record.id), parentId: record.parent_id == null ? null : String(record.parent_id), title: record.title, body: record.content_html, tags: record.tags ?? [], updatedAt: displayTime(record.updated_at), updatedAtISO: record.updated_at }
 }
 
 function toBook(record: BookRecord): Book {
   return {
     id: String(record.id), title: record.title, description: record.description, cover: record.cover || 'sage',
-    tags: record.tags ?? [], updatedAt: displayTime(record.updated_at), chapters: (record.chapters ?? []).map(toChapter),
+    tags: record.tags ?? [], updatedAt: displayTime(record.updated_at), chapters: (record.chapters ?? []).map(toChapter), chapterCount: record.chapter_count ?? record.chapters?.length ?? 0,
   }
 }
 
@@ -135,8 +142,8 @@ function imageExtension(contentType: string) {
   return extension
 }
 
-function notePayload(note: Pick<Note, 'body' | 'tags'>) {
-  return JSON.stringify({ body: note.body, tags: note.tags })
+function notePayload(note: Pick<Note, 'title' | 'body' | 'tags'>) {
+  return JSON.stringify({ title: note.title, body: note.body, tags: note.tags })
 }
 
 function bookPayload(book: Pick<Book, 'title' | 'description' | 'cover' | 'tags'>) {
@@ -186,10 +193,46 @@ export const api = {
   },
   async loadWorkspace() {
     const [notes, books] = await Promise.all([
-      request<NoteRecord[]>('/notes'),
-      request<BookRecord[]>('/books'),
+      request<ListPage<NoteRecord>>('/notes?limit=50&offset=0'),
+      request<ListPage<BookRecord>>('/books?limit=50&offset=0'),
     ])
-    return { notes: notes.map(toNote), books: books.map(toBook) }
+    const detailedBooks = await Promise.all(books.items.map(async (book) => ({
+      ...book,
+      chapters: await request<ChapterRecord[]>(`/books/${book.id}/chapters`),
+    })))
+    return { notes: notes.items.map(toNote), books: detailedBooks.map(toBook), noteTotal: notes.total, bookTotal: books.total, chapterTotal: books.chapter_total ?? 0 }
+  },
+  async listNotesPage(offset: number, limit = 50) {
+    const page = await request<ListPage<NoteRecord>>(`/notes?limit=${limit}&offset=${offset}`)
+    return { items: page.items.map(toNote), total: page.total }
+  },
+  async listBooksPage(offset: number, limit = 50) {
+    const page = await request<ListPage<BookRecord>>(`/books?limit=${limit}&offset=${offset}`)
+    return { items: page.items.map(toBook), total: page.total }
+  },
+  async listChapters(bookId: string) {
+    return (await request<ChapterRecord[]>(`/books/${encodeURIComponent(bookId)}/chapters`)).map(toChapter)
+  },
+  async loadCompleteWorkspace() {
+    const notes: NoteRecord[] = []
+    const books: BookRecord[] = []
+    let noteTotal = 0
+    let bookTotal = 0
+    do {
+      const page = await request<ListPage<NoteRecord>>(`/notes?limit=50&offset=${notes.length}`)
+      notes.push(...page.items)
+      noteTotal = page.total
+    } while (notes.length < noteTotal)
+    do {
+      const page = await request<ListPage<BookRecord>>(`/books?limit=50&offset=${books.length}`)
+      books.push(...page.items)
+      bookTotal = page.total
+    } while (books.length < bookTotal)
+    const detailedBooks = await Promise.all(books.map(async (book) => ({
+      ...book,
+      chapters: await request<ChapterRecord[]>(`/books/${book.id}/chapters`),
+    })))
+    return { notes: notes.map(toNote), books: detailedBooks.map(toBook), noteTotal, bookTotal }
   },
   async listLifeRecords(cursor?: string, limit = 20): Promise<LifeRecordPage> {
     const params = new URLSearchParams({ limit: String(limit) })
@@ -206,7 +249,7 @@ export const api = {
   deleteLifeRecord(id: string) {
     return request<void>(`/life-records/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
-  async createNote(note: Pick<Note, 'body' | 'tags'>) {
+  async createNote(note: Pick<Note, 'title' | 'body' | 'tags'>) {
     return toNote(await request<NoteRecord>('/notes', { method: 'POST', body: notePayload(note) }))
   },
   async updateNote(note: Note) {
@@ -234,7 +277,7 @@ export const api = {
     return request<void>(`/books/${encodeURIComponent(bookId)}/chapters/${encodeURIComponent(chapterId)}`, { method: 'DELETE' })
   },
   async exportWorkspace(): Promise<WorkspaceBackup> {
-    const { notes, books } = await this.loadWorkspace()
+    const { notes, books } = await this.loadCompleteWorkspace()
     const archivedChapterImages = new Map<string, string>()
     const lifeRecords: LifeRecord[] = []
     let cursor: string | undefined
@@ -251,9 +294,10 @@ export const api = {
       }
     }
     const backupBooks: Book[] = []
+    const backupNotes = notes.map(({ updatedAtISO: _updatedAtISO, ...note }) => note)
     for (const book of books) {
       const chapters = await Promise.all(book.chapters.map(async (chapter) => ({
-        ...chapter,
+        id: chapter.id, parentId: chapter.parentId, title: chapter.title, tags: chapter.tags, updatedAt: chapter.updatedAt,
         body: await mapChapterImageSources(chapter.body, async (source) => {
           let imageURL: URL
           try {
@@ -271,17 +315,18 @@ export const api = {
           return data
         }),
       })))
+      const { chapterCount: _chapterCount, ...backupBook } = book
       if (!book.cover.startsWith('/api/uploads/covers/')) {
-        backupBooks.push({ ...book, chapters })
+        backupBooks.push({ ...backupBook, chapters })
         continue
       }
       const response = await fetch(book.cover)
       if (!response.ok) throw new Error('无法读取书籍封面：' + book.title)
       const blob = await response.blob()
       const coverData = await readAsDataURL(blob)
-      backupBooks.push({ ...book, chapters, coverData })
+      backupBooks.push({ ...backupBook, chapters, coverData })
     }
-    return { app: 'zhijian', version: 1, notes, books: backupBooks, lifeRecords }
+    return { app: 'zhijian', version: 1, notes: backupNotes, books: backupBooks, lifeRecords }
   },
   async importWorkspace(backup: Pick<WorkspaceBackup, 'notes' | 'books' | 'lifeRecords'>) {
     const uploadedCovers: string[] = []
@@ -335,9 +380,11 @@ export const api = {
         }
         lifeRecords.push({ text: record.text, place: record.place, occurred_at: record.occurredAt, photos })
       }
+      const payload = JSON.stringify({ app: 'zhijian', version: 1, notes: backup.notes, books, life_records: lifeRecords })
+      if (new Blob([payload]).size > maxImportPayloadBytes) throw new Error('备份数据超过 64 MiB 导入上限')
       return await request<{ status: string }>('/import', {
         method: 'POST',
-        body: JSON.stringify({ app: 'zhijian', version: 1, notes: backup.notes, books, life_records: lifeRecords }),
+        body: payload,
       })
     } catch (error) {
       await Promise.all(uploadedCovers.map((cover) => this.deleteCover(cover).catch(() => undefined)))

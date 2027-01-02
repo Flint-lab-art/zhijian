@@ -129,6 +129,10 @@ func TestInlineImageUploadReadLifecycle(t *testing.T) {
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid image accepted: %d %s", invalid.Code, invalid.Body)
 	}
+	truncated := uploadMultipartRequest(t, h, "/api/uploads/notes", "truncated.png", imageData[:len(imageData)-8])
+	if truncated.Code != http.StatusBadRequest {
+		t.Fatalf("truncated image accepted: %d %s", truncated.Code, truncated.Body)
+	}
 }
 
 func TestBookCoverUploadReadAndDeleteLifecycle(t *testing.T) {
@@ -403,6 +407,7 @@ func TestLifeRecordsImportAndExport(t *testing.T) {
 
 func TestBookCoverUploadRejectsInvalidAndOversizedFiles(t *testing.T) {
 	h := testServer(t)
+	imageData := newPNG(t)
 	if got := uploadRequest(t, h, "fake.png", []byte("<svg><script>alert(1)</script></svg>")); got.Code != http.StatusBadRequest {
 		t.Fatalf("non-raster cover accepted: %d %s", got.Code, got.Body)
 	}
@@ -411,6 +416,10 @@ func TestBookCoverUploadRejectsInvalidAndOversizedFiles(t *testing.T) {
 	}
 	if got := request(t, h, http.MethodGet, "/api/uploads/covers/../../secret.png", ""); got.Code != http.StatusNotFound {
 		t.Fatalf("invalid cover path accepted: %d", got.Code)
+	}
+	truncated := uploadRequest(t, h, "truncated.png", imageData[:len(imageData)-8])
+	if truncated.Code != http.StatusBadRequest {
+		t.Fatalf("truncated cover accepted: %d %s", truncated.Code, truncated.Body)
 	}
 }
 
@@ -602,8 +611,64 @@ func TestImportExportAndTransactionalValidation(t *testing.T) {
 	if got := request(t, h, http.MethodPost, "/api/import", `{"notes":[{"body":"  "}],"books":[]}`); got.Code != http.StatusBadRequest {
 		t.Fatalf("blank note import accepted: %d %s", got.Code, got.Body)
 	}
+	invalidParent := `{"notes":[{"title":"replacement","body":"new"}],"books":[{"title":"Broken","chapters":[{"id":"child","parentId":"missing","title":"Child","body":"<p>text</p>"}]}]}`
+	if got := request(t, h, http.MethodPost, "/api/import", invalidParent); got.Code != http.StatusInternalServerError {
+		t.Fatalf("invalid chapter parent import should fail inside transaction: %d %s", got.Code, got.Body)
+	}
 	if got := request(t, h, http.MethodGet, "/api/notes", ""); !strings.Contains(got.Body.String(), `"title":"Note"`) {
 		t.Fatalf("invalid import should preserve previous state: %s", got.Body)
+	}
+}
+
+func TestImportAcceptsPayloadLargerThanGeneralRequestLimit(t *testing.T) {
+	h := testServer(t)
+	body := `{"app":"zhijian","version":1,"notes":[{"title":"","body":"` + strings.Repeat("x", maxRequestBytes+128) + `"}],"books":[],"life_records":[]}`
+	if len(body) <= maxRequestBytes {
+		t.Fatalf("test payload is not larger than the general request limit: %d", len(body))
+	}
+	if got := request(t, h, http.MethodPost, "/api/import", body); got.Code != http.StatusOK {
+		t.Fatalf("large backup import: %d %s", got.Code, got.Body)
+	}
+	got := request(t, h, http.MethodGet, "/api/notes", "")
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), strings.Repeat("x", 32)) {
+		t.Fatalf("large backup contents were not restored: %d %s", got.Code, got.Body)
+	}
+}
+
+func TestListNotesAndBooksPagination(t *testing.T) {
+	h := testServer(t)
+	for _, title := range []string{"one", "two", "three"} {
+		if got := request(t, h, http.MethodPost, "/api/notes", `{"title":"`+title+`","body":"body"}`); got.Code != http.StatusCreated {
+			t.Fatalf("create note: %d %s", got.Code, got.Body)
+		}
+		if got := request(t, h, http.MethodPost, "/api/books", `{"title":"`+title+`"}`); got.Code != http.StatusCreated {
+			t.Fatalf("create book: %d %s", got.Code, got.Body)
+		}
+	}
+	if got := request(t, h, http.MethodPost, "/api/books/3/chapters", `{"title":"Section","content_html":"<p>text</p>","tags":[]}`); got.Code != http.StatusCreated {
+		t.Fatalf("create chapter: %d %s", got.Code, got.Body)
+	}
+	for _, path := range []string{"/api/notes?limit=2&offset=0", "/api/books?limit=2&offset=0"} {
+		got := request(t, h, http.MethodGet, path, "")
+		var page struct {
+			Items []json.RawMessage `json:"items"`
+			Total int               `json:"total"`
+		}
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &page) != nil || len(page.Items) != 2 || page.Total != 3 {
+			t.Fatalf("bad page for %s: %d %s", path, got.Code, got.Body)
+		}
+	}
+	got := request(t, h, http.MethodGet, "/api/books?limit=2&offset=0", "")
+	if strings.Contains(got.Body.String(), "chapters") {
+		t.Fatalf("paged book list should not preload chapters: %s", got.Body)
+	}
+	allBooks := request(t, h, http.MethodGet, "/api/books?limit=3&offset=0", "")
+	if !strings.Contains(allBooks.Body.String(), `"chapter_count":1`) || !strings.Contains(allBooks.Body.String(), `"chapter_total":1`) {
+		t.Fatalf("paged book list should expose chapter count: %s", allBooks.Body)
+	}
+	legacy := request(t, h, http.MethodGet, "/api/books", "")
+	if legacy.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(legacy.Body.String()), "[") {
+		t.Fatalf("legacy book list response changed: %d %s", legacy.Code, legacy.Body)
 	}
 }
 

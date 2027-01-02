@@ -20,7 +20,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const maxRequestBytes = 2 << 20
+const (
+	maxRequestBytes       = 2 << 20
+	maxImportRequestBytes = 64 << 20
+)
 
 var htmlTags = regexp.MustCompile(`(?s)<[^>]*>`)
 var imageWithSource = regexp.MustCompile(`(?is)<img\b[^>]*\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)`)
@@ -189,10 +192,23 @@ type noteInput struct {
 
 func (s *Server) listNotes(c *gin.Context) {
 	var notes []model.Note
-	query := s.db.Order("updated_at desc")
+	query := s.db.Order("updated_at desc").Order("id desc")
 	if search := strings.TrimSpace(c.Query("q")); search != "" {
 		like := "%" + search + "%"
 		query = query.Where("title LIKE ? OR body LIKE ?", like, like)
+	}
+	if limit, offset, paged := listPage(c); paged {
+		var total int64
+		if err := query.Model(&model.Note{}).Count(&total).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		if err := query.Limit(limit).Offset(offset).Find(&notes).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": notes, "total": total, "limit": limit, "offset": offset})
+		return
 	}
 	if err := query.Find(&notes).Error; err != nil {
 		fail(c, err)
@@ -299,7 +315,28 @@ type bookInput struct {
 
 func (s *Server) listBooks(c *gin.Context) {
 	var books []model.Book
-	if err := s.db.Preload("Chapters", func(db *gorm.DB) *gorm.DB { return db.Order("id asc") }).Order("updated_at desc").Find(&books).Error; err != nil {
+	query := s.db.Order("updated_at desc").Order("id desc")
+	if limit, offset, paged := listPage(c); paged {
+		var total int64
+		var chapterTotal int64
+		if err := query.Model(&model.Book{}).Count(&total).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		if err := s.db.Model(&model.Chapter{}).Count(&chapterTotal).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		query = query.Select("books.*, (SELECT COUNT(*) FROM chapters WHERE chapters.book_id = books.id) AS chapter_count")
+		if err := query.Limit(limit).Offset(offset).Find(&books).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": books, "total": total, "chapter_total": chapterTotal, "limit": limit, "offset": offset})
+		return
+	}
+	query = query.Preload("Chapters", func(db *gorm.DB) *gorm.DB { return db.Order("id asc") })
+	if err := query.Find(&books).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -307,6 +344,24 @@ func (s *Server) listBooks(c *gin.Context) {
 		sanitizeBook(&books[i])
 	}
 	c.JSON(http.StatusOK, books)
+}
+
+func listPage(c *gin.Context) (limit, offset int, paged bool) {
+	if c.Query("limit") == "" && c.Query("offset") == "" {
+		return 0, 0, false
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limit < 1 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset, err = strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if err != nil || offset < 0 {
+		offset = 0
+	}
+	return limit, offset, true
 }
 
 func (s *Server) createBook(c *gin.Context) {
@@ -694,7 +749,7 @@ func (s *Server) exportData(c *gin.Context) {
 
 func (s *Server) importData(c *gin.Context) {
 	var payload transfer
-	if !decode(c, &payload) {
+	if !decodeLimit(c, &payload, maxImportRequestBytes) {
 		return
 	}
 	if len(payload.Notes) > 10000 || len(payload.Books) > 1000 || len(payload.LifeRecords) > 100000 {
@@ -859,7 +914,11 @@ func (s *Server) importData(c *gin.Context) {
 }
 
 func decode(c *gin.Context, target any) bool {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBytes)
+	return decodeLimit(c, target, maxRequestBytes)
+}
+
+func decodeLimit(c *gin.Context, target any, limit int64) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

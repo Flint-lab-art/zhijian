@@ -64,35 +64,28 @@ pnpm --dir frontend dev
 
 打开 Vite 输出的本地地址。前端 `/api` 请求会转发到 `http://127.0.0.1:8080`。后端默认也在 `http://localhost:8080` 提供 API 和已嵌入的静态前端。
 
-## 构建单文件程序
+## Makefile
 
-项目根目录执行：
-
-```sh
-./scripts/package.sh
-```
-
-脚本会以 frozen lockfile 安装前端依赖、构建前端、将静态资源复制到 Go 的 embed 目录，再构建后端。默认产物为 `dist/zhijian`。可用环境变量调整产物目录和文件名：
+项目根目录执行 `make help` 查看目标。常用命令：
 
 ```sh
-OUTPUT_DIR=/path/to/output OUTPUT_NAME=zhijian ./scripts/package.sh
+make install          # 按 pnpm-lock.yaml 安装前端依赖
+make dev              # 同时启动 Vite 和 Go 开发服务
+make lint             # 检查前端代码
+make test             # 运行 Go 测试
+make check            # lint、Go 测试和前端构建
+make package          # 构建单文件程序
+make run              # 构建并运行单文件程序
+make clean            # 清理 dist 构建输出
 ```
 
-从项目根目录启动：
+`make dev-backend` 会读取项目根目录 `.env` 后启动 Go 服务；`make dev-frontend` 只启动 Vite。打包默认输出 `dist/zhijian`，可覆盖路径和文件名：
 
 ```sh
-./dist/zhijian
+make package OUTPUT_DIR=/path/to/output OUTPUT_NAME=zhijian
 ```
 
-服务默认监听 `:8080`。首次启动会创建 SQLite 数据库和数据目录。数据库默认为 `data/zhijian.db`；封面、笔记/章节正文图片和生活记录图片分别保存在数据库同级的 `uploads/cover`、`uploads/note` 与 `uploads/life` 目录中。正文图片目录每天检查一次，只清理超过 7 天且未被内容引用的图片。部署时应一并备份数据库和 `uploads` 目录。
-
-## 检查
-
-```sh
-pnpm --dir frontend lint
-pnpm --dir frontend build
-cd backend && go test ./...
-```
+服务默认监听 `:8080`。首次启动会创建 SQLite 数据库和数据目录。数据库默认为 `data/zhijian.db`；封面、笔记/章节正文图片和生活记录图片分别保存在数据库同级的 `uploads/cover`、`uploads/note` 与 `uploads/life` 目录中。正文图片目录每天检查一次，只清理超过 7 天且未被内容引用的图片。部署时应一并备份数据库和 `uploads` 目录。停服后再复制数据库文件，确保 WAL 中的数据已合并；需要不停服备份时，请使用 SQLite 在线备份机制。
 
 ## 当前功能
 
@@ -108,4 +101,4 @@ cd backend && go test ./...
 
 ## 数据与隐私
 
-笔记、书籍、章节、生活记录和标签存储在本地 SQLite 数据库；上传图片存储在数据库同级的 `uploads` 目录。账号密码由 `.env` 或进程环境变量提供，不存在注册 API。不要将 `.env`、数据库文件或上传目录提交到公开版本库。
+笔记、书籍、章节、生活记录和标签存储在本地 SQLite 数据库；上传图片存储在数据库同级的 `uploads` 目录。JSON 备份恢复请求上限为 64 MiB，图片会单独上传。账号密码由 `.env` 或进程环境变量提供，不存在注册 API。不要将 `.env`、数据库文件或上传目录提交到公开版本库。
